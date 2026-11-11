@@ -491,15 +491,16 @@ fi
 	return b.String()
 }
 
-// buildSteps writes the build steps: the image, the device tree files, the in-tree modules and,
-// after the removal of dropped external module entries, the external modules.
+// buildSteps writes the build steps: the image, the device tree files and the in-tree modules in
+// one make, so kbuild reads the object tree once for all of them, and, after the removal of dropped
+// external module entries, the external modules.
 func (s *kbuildScript) buildSteps() string {
 	var b strings.Builder
 	w := func(format string, args ...interface{}) { fmt.Fprintf(&b, format, args...) }
-	w("mk -C \"$K\" O=\"$OBJ\" %s || die $?\n", shq(s.image()))
+	goals := shq(s.image())
 	if s.dtImages() {
 		w("if [ -d %s ]; then find %s -type f \\( -name '*.dtb' -o -name '*.dtbo' \\) -delete || die $?; fi\n", s.dts(), s.dts())
-		b.WriteString("mk -C \"$K\" O=\"$OBJ\" dtbs || die $?\n")
+		goals += " dtbs"
 	}
 	// The in-tree modules are built for a module option of the configuration (a line
 	// CONFIG_<name>=m), or for external modules, whose build needs the in-tree modules installed
@@ -510,10 +511,12 @@ func (s *kbuildScript) buildSteps() string {
 	}
 	w(`{ rm -rf "$STG" && mkdir -p "$STG"; } || die $?
 if %s; then
-  mk -C "$K" O="$OBJ" modules || die $?
+  mk -C "$K" O="$OBJ" %s modules || die $?
   mk -C "$K" O="$OBJ" INSTALL_MOD_PATH="$STG" INSTALL_MOD_STRIP=1 modules_install || die $?
+else
+  mk -C "$K" O="$OBJ" %s || die $?
 fi
-`, inTreeModules)
+`, inTreeModules, goals, goals)
 	// The removal of the object directories of external module entries that the last list named
 	// and the current one does not, then the current list, before any external module is built.
 	dirs := s.externalDirs()

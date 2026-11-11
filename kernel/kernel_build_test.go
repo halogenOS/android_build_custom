@@ -249,9 +249,9 @@ func TestKbuildRule(t *testing.T) {
 		`"HOSTLDFLAGS=--sysroot=$SYSROOT -fuse-ld=lld --rtlib=compiler-rt"`, `"CRYPTO_CFLAGS=-I$T/external/boringssl/src/include"`,
 		`"CRYPTO_LIBS=$LIBCRYPTO -Wl,-rpath,$LIBCRYPTO_DIR" PAHOLE=)`, `"$MAKE" -j"$J"`,
 		`mkdir -p "$OBJ" || die $?`, `/config "$OBJ"/.config || die $?`,
-		`O="$OBJ" Image`, "-delete", `O="$OBJ" dtbs`,
-		`rm -rf "$STG" && mkdir -p "$STG"`, "^CONFIG_[A-Za-z0-9_]*=m$", `O="$OBJ" modules `,
-		`INSTALL_MOD_PATH="$STG" INSTALL_MOD_STRIP=1 modules_install`,
+		"-delete", `rm -rf "$STG" && mkdir -p "$STG"`, "^CONFIG_[A-Za-z0-9_]*=m$",
+		`O="$OBJ" Image dtbs modules || die`, `INSTALL_MOD_PATH="$STG" INSTALL_MOD_STRIP=1 modules_install`,
+		`O="$OBJ" Image dtbs || die`,
 		"CUR=(kernel/mods/a kernel/mods/b/c)", "external_modules.txt", "Module.symvers", "external_modules.txt.tmp",
 		"if ! grep -qx ", "external_modules is set, and the kernel configuration does not set CONFIG_MODULES=y",
 		`mk -C "$T"/kernel/mods/a M=../mods/a KERNEL_SRC="$K" O="$OBJ" OUT_DIR="$OBJ"`,
@@ -340,7 +340,7 @@ func TestModuleSteps(t *testing.T) {
 	script := kbuildScriptOf(t, result, "k")
 	inOrder(t, "module steps with external modules", script,
 		"if grep -q '^CONFIG_[A-Za-z0-9_]*=m$' \"$OBJ\"/.config || grep -qx 'CONFIG_MODULES=y' \"$OBJ\"/.config; then",
-		`O="$OBJ" modules `, "external_modules.txt",
+		` modules || die`, "external_modules.txt",
 		"if ! grep -qx 'CONFIG_MODULES=y' \"$OBJ\"/.config; then", "die 1", "external_modules is set", "CONFIG_MODULES=y",
 		`mk -C "$T"/kernel/mods/a`, `mk -C "$T"/kernel/mods/b/c`)
 
@@ -348,7 +348,7 @@ func TestModuleSteps(t *testing.T) {
 	result = prepareKernel(allHostTools).RunTestWithBp(t, noExternal)
 	script = kbuildScriptOf(t, result, "k")
 	inOrder(t, "module steps without external modules", script,
-		"if grep -q '^CONFIG_[A-Za-z0-9_]*=m$' \"$OBJ\"/.config; then", `O="$OBJ" modules `, "CUR=()")
+		"if grep -q '^CONFIG_[A-Za-z0-9_]*=m$' \"$OBJ\"/.config; then", ` modules || die`, "CUR=()")
 	if strings.Contains(script, "CONFIG_MODULES") {
 		t.Errorf("a module without external modules names CONFIG_MODULES: %s", script)
 	}
