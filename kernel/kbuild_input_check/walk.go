@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,7 +16,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 
 	"android/soong/makedeps"
 )
@@ -103,43 +101,10 @@ func runLinks(args []string) error {
 	return nil
 }
 
-// fileStat is what the identity cache keeps of a file to tell whether it may have changed. The
-// times are in nanoseconds.
-type fileStat struct {
-	Size  int64 `json:"size"`
-	Inode int64 `json:"inode"`
-	Mtime int64 `json:"mtime"`
-	Ctime int64 `json:"ctime"`
-}
-
-func statOf(info fs.FileInfo) fileStat {
-	s := fileStat{Size: info.Size()}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		s.Inode = int64(st.Ino)
-		s.Mtime = st.Mtim.Sec*1e9 + st.Mtim.Nsec
-		s.Ctime = st.Ctim.Sec*1e9 + st.Ctim.Nsec
-	}
-	return s
-}
-
 // cacheEntry is a file's entry in the identity cache, a JSON object keyed by the file's path.
 type cacheEntry struct {
 	Stat   fileStat `json:"stat"`
 	Sha256 string   `json:"sha256"`
-}
-
-// readHashCache reads the cache of file hashes; a cache that cannot be read or decoded is treated
-// as empty.
-func readHashCache(file string) map[string]cacheEntry {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return make(map[string]cacheEntry)
-	}
-	var cache map[string]cacheEntry
-	if err := json.Unmarshal(data, &cache); err != nil || cache == nil {
-		return make(map[string]cacheEntry)
-	}
-	return cache
 }
 
 func hashFile(path string) (string, error) {
@@ -199,7 +164,7 @@ func runIdentity(args []string, out io.Writer) error {
 		}
 	}
 
-	cache := readHashCache(*cacheFile)
+	cache := readCache[map[string]cacheEntry](*cacheFile)
 	newCache := make(map[string]cacheEntry)
 	lines := make(map[string]string)
 	for _, root := range roots {
@@ -255,9 +220,6 @@ func runIdentity(args []string, out io.Writer) error {
 		return err
 	}
 
-	cacheData, err := json.Marshal(newCache)
-	if err != nil {
-		return err
-	}
-	return writeFileAtomically(*cacheFile, cacheData)
+	writeCache(*cacheFile, newCache)
+	return nil
 }

@@ -564,7 +564,7 @@ mkdir -p "$MOD"/zip || die $?
 	for _, l := range s.libraries {
 		allow = append(allow, treeWord(l))
 	}
-	b.WriteString(`"$KIC" check -make "$MAKE" -objdir "$OBJ" -srctree "$K" -scan "$OBJ" -top "$T" -reads "$MOD"/toolchain_reads.txt`)
+	b.WriteString(`"$KIC" check -make "$MAKE" -objdir "$OBJ" -srctree "$K" -scan "$OBJ" -top "$T" -reads "$MOD"/toolchain_reads.txt -cache "$OBJ".recorded_reads.json`)
 	w(" -next-step %s", shq(s.addSourceDir))
 	for _, a := range allow {
 		b.WriteString(" -allow " + a)

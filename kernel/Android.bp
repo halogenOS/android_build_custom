@@ -104,8 +104,14 @@ blueprint_go_binary {
         "kbuild_input_check/kbuild_input_check.go",
         "kbuild_input_check/cmd_files.go",
         "kbuild_input_check/walk.go",
+        "kbuild_input_check/recorded_reads.go",
+        "kbuild_input_check/stat_cache.go",
     ],
-    testSrcs: ["kbuild_input_check/kbuild_input_check_test.go"],
+    testSrcs: [
+        "kbuild_input_check/kbuild_input_check_test.go",
+        "kbuild_input_check/recorded_reads_test.go",
+        "kbuild_input_check/stat_cache_test.go",
+    ],
 }
 
 blueprint_go_binary {

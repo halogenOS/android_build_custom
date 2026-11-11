@@ -19,11 +19,16 @@ import (
 	"sync"
 )
 
-// cmdValue is the value of one variable of a kbuild .cmd file, split into words.
+// cmdVariable is one variable of a kbuild .cmd file, with its value split into words.
+type cmdVariable struct {
+	Name  string   `json:"name"`
+	Words []string `json:"words"`
+}
+
+// cmdValue is a variable read from the .cmd file file.
 type cmdValue struct {
-	file  string
-	name  string
-	words []string
+	file string
+	cmdVariable
 }
 
 // cmdFilesBatch is the number of .cmd files one make run reads.
@@ -103,7 +108,7 @@ func parseMakeOutput(out []byte) ([]cmdValue, error) {
 		if len(parts) != 4 || parts[0] != "KBUILD_INPUT_CHECK" {
 			continue
 		}
-		values = append(values, cmdValue{file: parts[1], name: parts[2], words: strings.Fields(parts[3])})
+		values = append(values, cmdValue{parts[1], cmdVariable{parts[2], strings.Fields(parts[3])}})
 	}
 	return values, scanner.Err()
 }
@@ -143,13 +148,14 @@ func runCheck(args []string) error {
 	scanDir := flags.String("scan", "", "the kept object tree whose .cmd files are read")
 	top := flags.String("top", "", "the top of the source tree")
 	reads := flags.String("reads", "", "file to write the reads inside the toolchain directories to")
+	cache := flags.String("cache", "", "the cache for the values read from each .cmd file, stored between runs")
 	nextStep := flags.String("next-step", "", "what to do about reads outside the allowed directories, which the failure message gives")
 	var allow, toolchain multiFlag
 	flags.Var(&allow, "allow", "allowed directory or file (repeated)")
 	flags.Var(&toolchain, "toolchain", "toolchain directory whose reads are listed (repeated)")
 	flags.Parse(args)
-	if *makeBin == "" || *objDir == "" || *srcTree == "" || *scanDir == "" || *reads == "" || *nextStep == "" {
-		return fmt.Errorf("-make, -objdir, -srctree, -scan, -reads and -next-step are required")
+	if *makeBin == "" || *objDir == "" || *srcTree == "" || *scanDir == "" || *reads == "" || *cache == "" || *nextStep == "" {
+		return fmt.Errorf("-make, -objdir, -srctree, -scan, -reads, -cache and -next-step are required")
 	}
 
 	allowed, err := newAllowList(append(append([]string{}, allow...), toolchain...))
@@ -169,7 +175,9 @@ func runCheck(args []string) error {
 	if fileExists(autoConf) {
 		files = append(files, autoConf)
 	}
-	values, err := readCmdValues(*makeBin, *objDir, files, "source_% deps_%")
+	values, err := readRecordedReads(*cache, files, func(files []string, patterns string) ([]cmdValue, error) {
+		return readCmdValues(*makeBin, *objDir, files, patterns)
+	})
 	if err != nil {
 		return err
 	}
@@ -219,7 +227,7 @@ type readBases struct {
 }
 
 func (b readBases) of(v cmdValue) string {
-	if v.file == b.autoConf && v.name == "deps_config" {
+	if v.file == b.autoConf && v.Name == "deps_config" {
 		return b.srcTree
 	}
 	return b.objDir
@@ -258,7 +266,7 @@ func checkValues(values []cmdValue, bases readBases, top string, allowed, toolch
 	toolchainReads := make(map[string]bool)
 	for _, v := range values {
 		base := bases.of(v)
-		for _, word := range v.words {
+		for _, word := range v.Words {
 			found := judge(absolute(base, word))
 			if !found.allowed {
 				o := outside{found.resolved, v.file}
@@ -326,7 +334,7 @@ type headerProblems struct{ unknownForm, outside []string }
 func checkHeaderValues(values []cmdValue, staging string, allowed allowList) headerProblems {
 	var p headerProblems
 	for _, v := range values {
-		w := v.words
+		w := v.Words
 		if len(w) != 4 || w[0] != "sh" || !strings.HasSuffix(w[1], "/scripts/headers_install.sh") {
 			p.unknownForm = append(p.unknownForm, fmt.Sprintf("  %s: %q", v.file, strings.Join(w, " ")))
 			continue

@@ -7,7 +7,9 @@
 //
 //	check     lists the source_, deps_ and deps_config values of the .*.cmd files of a kept kbuild
 //	          object tree, fails for every read outside the allowed directories and writes the
-//	          reads inside the toolchain directories to a file.
+//	          reads inside the toolchain directories to a file. Make reads only the .cmd files
+//	          that are new or whose size or times changed since the last run, and the values read
+//	          from the other files come from a cache.
 //	depfile   writes a depfile naming every path below the given entries, leaving out symbolic
 //	          links whose target does not exist.
 //	links     fails for every symbolic link below the given entries that resolves outside the

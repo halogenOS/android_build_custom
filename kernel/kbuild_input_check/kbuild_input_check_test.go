@@ -5,8 +5,8 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -79,10 +79,10 @@ func TestParseMakeOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []cmdValue{
-		{"/o/kernel/.fork.o.cmd", "source_kernel/fork.o", []string{"/k/kernel/fork.c"}},
-		{"/o/kernel/.fork.o.cmd", "deps_kernel/fork.o", []string{"/k/include/linux/a.h", "include/config/x"}},
-		{"/o/kernel/.fork.o.cmd", "deps_kernel/fork.o.empty", []string{}},
-		{"/o/include/config/auto.conf.cmd", "deps_config", []string{"init/Kconfig", "Kconfig"}},
+		{"/o/kernel/.fork.o.cmd", cmdVariable{"source_kernel/fork.o", []string{"/k/kernel/fork.c"}}},
+		{"/o/kernel/.fork.o.cmd", cmdVariable{"deps_kernel/fork.o", []string{"/k/include/linux/a.h", "include/config/x"}}},
+		{"/o/kernel/.fork.o.cmd", cmdVariable{"deps_kernel/fork.o.empty", []string{}}},
+		{"/o/include/config/auto.conf.cmd", cmdVariable{"deps_config", []string{"init/Kconfig", "Kconfig"}}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q, want %q", got, want)
@@ -108,8 +108,8 @@ func TestCheckValues(t *testing.T) {
 	// A deps_ entry that $(wildcard ...) expanded to a path is a word of the value, and one that it
 	// expanded to nothing leaves no word.
 	values := []cmdValue{
-		{o + "/kernel/.fork.o.cmd", "source_kernel/fork.o", []string{k + "/kernel/fork.c"}},
-		{o + "/kernel/.fork.o.cmd", "deps_kernel/fork.o", []string{
+		{o + "/kernel/.fork.o.cmd", cmdVariable{"source_kernel/fork.o", []string{k + "/kernel/fork.c"}}},
+		{o + "/kernel/.fork.o.cmd", cmdVariable{"deps_kernel/fork.o", []string{
 			k + "/include/linux/../linux/a.h",        // `..` cleaned
 			"include/generated/autoconf.h",           // relative to the object directory
 			k + "/drivers/to_extra/dt.dtsi",          // a link into a listed directory
@@ -117,8 +117,8 @@ func TestCheckValues(t *testing.T) {
 			clang + "/lib/include/stddef.h",          // a toolchain read that exists
 			clang + "/lib/include/gone.h",            // a toolchain read that no longer exists
 			k + "/drivers/to_sibling/gone/removed.h", // no longer exists: its leading part is resolved
-		}},
-		{o + "/include/config/auto.conf.cmd", "deps_config", []string{root + "/sibling/Kconfig"}},
+		}}},
+		{o + "/include/config/auto.conf.cmd", cmdVariable{"deps_config", []string{root + "/sibling/Kconfig"}}},
 	}
 	bases := readBases{objDir: o, autoConf: o + "/include/config/auto.conf.cmd", srcTree: k}
 	bad, reads := checkValues(values, bases, root, allowed, toolchains)
@@ -143,19 +143,43 @@ func TestCheckValues(t *testing.T) {
 	// Kconfig records its files relative to the kernel source directory. Made absolute against
 	// the object directory, which is allowed, the one that leaves kernel_dir through a link would
 	// pass.
-	kconfig := []cmdValue{{o + "/include/config/auto.conf.cmd", "deps_config", []string{
+	kconfig := []cmdValue{{o + "/include/config/auto.conf.cmd", cmdVariable{"deps_config", []string{
 		"init/Kconfig",
 		"drivers/to_extra/Kconfig",
 		"drivers/to_sibling/Kconfig",
-	}}}
+	}}}}
 	bad, _ = checkValues(kconfig, bases, root, allowed, toolchains)
 	if want := []outside{{root + "/sibling/Kconfig", o + "/include/config/auto.conf.cmd"}}; !reflect.DeepEqual(bad, want) {
 		t.Errorf("Kconfig reads outside: got %q, want %q", bad, want)
 	}
 	// A deps_config value of another .cmd file keeps the object directory as its base.
-	other := []cmdValue{{o + "/kernel/.fork.o.cmd", "deps_config", []string{"include/generated/autoconf.h"}}}
+	other := []cmdValue{{o + "/kernel/.fork.o.cmd", cmdVariable{"deps_config", []string{"include/generated/autoconf.h"}}}}
 	if bad, _ = checkValues(other, bases, root, allowed, toolchains); len(bad) != 0 {
 		t.Errorf("a value of another .cmd file was not read against the object directory: %q", bad)
+	}
+}
+
+// TestReadCmdValues checks that make gives the variables matching the patterns from each .cmd
+// file, with a `$(wildcard ...)` entry expanded in the directory of the make run, and that the
+// variables of one file never show up as those of the next.
+func TestReadCmdValues(t *testing.T) {
+	makeBin, err := exec.LookPath("make")
+	if err != nil {
+		t.Skipf("reading .cmd files runs make, and PATH contains no make: %v", err)
+	}
+	o := tree(t, map[string]string{
+		".a.o.cmd":         "cmd_a.o := cc a.c\nsource_a.o := a.c\n",
+		".b.o.cmd":         "deps_b.o := \\\n  b.h \\\n  $(wildcard include/config/X) \\\n  $(wildcard include/config/Y) \\\n",
+		"include/config/X": "",
+	})
+	a, b := o+"/.a.o.cmd", o+"/.b.o.cmd"
+	got, err := readCmdValues(makeBin, o, []string{a, b}, recordedReadPatterns)
+	want := []cmdValue{
+		{a, cmdVariable{"source_a.o", []string{"a.c"}}},
+		{b, cmdVariable{"deps_b.o", []string{"b.h", "include/config/X"}}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, %v, want %q", got, err, want)
 	}
 }
 
@@ -255,15 +279,15 @@ func TestCheckHeaderValues(t *testing.T) {
 	allowed := mustAllow(t, k, staging)
 	script := k + "/scripts/headers_install.sh"
 	values := []cmdValue{
-		{"a.cmd", "cmd_usr/include/linux/a.h", []string{"sh", script, k + "/include/uapi/linux/a.h", "usr/include/linux/a.h"}},
-		{"c.cmd", "cmd_usr/include/c.h", []string{"sh", script, "usr/include/generated/c.h", "usr/include/c.h"}},
+		{"a.cmd", cmdVariable{"cmd_usr/include/linux/a.h", []string{"sh", script, k + "/include/uapi/linux/a.h", "usr/include/linux/a.h"}}},
+		{"c.cmd", cmdVariable{"cmd_usr/include/c.h", []string{"sh", script, "usr/include/generated/c.h", "usr/include/c.h"}}},
 	}
 	if err := headerError(checkHeaderValues(values, staging, allowed), "Add the directory."); err != nil {
 		t.Errorf("got %v, want no problem", err)
 	}
 	values = append(values,
-		cmdValue{"b.cmd", "cmd_usr/include/b.h", []string{"sh", script, k + "/../outside/b.h", "usr/include/b.h"}},
-		cmdValue{"d.cmd", "cmd_usr/include/d.h", []string{"cp", "x", "y"}})
+		cmdValue{"b.cmd", cmdVariable{"cmd_usr/include/b.h", []string{"sh", script, k + "/../outside/b.h", "usr/include/b.h"}}},
+		cmdValue{"d.cmd", cmdVariable{"cmd_usr/include/d.h", []string{"cp", "x", "y"}}})
 	p := checkHeaderValues(values, staging, allowed)
 	want := headerProblems{
 		unknownForm: []string{`  d.cmd: "cp x y"`},
@@ -333,9 +357,8 @@ func TestIdentity(t *testing.T) {
 	}
 
 	// The cache is a JSON object keyed by path, and it holds no entry for a link.
-	var entries map[string]cacheEntry
-	if data, err := os.ReadFile(cache); err != nil || json.Unmarshal(data, &entries) != nil ||
-		entries[root+"/clang/bin/clang"].Sha256 != h("clang") || len(entries) != 3 {
+	entries := readCache[map[string]cacheEntry](cache)
+	if entries[root+"/clang/bin/clang"].Sha256 != h("clang") || len(entries) != 3 {
 		t.Errorf("the cache does not hold the hashes of the three files: %v", entries)
 	}
 
@@ -357,14 +380,6 @@ func TestIdentity(t *testing.T) {
 	os.WriteFile(cache, []byte(forged), 0666)
 	if got := identityLines(t, cache, root+"/clang"); !strings.Contains(got, strings.Repeat("0", 64)+"  "+root+"/clang/bin/clang") {
 		t.Errorf("the matching cache entry was not used:\n%s", got)
-	}
-
-	// A cache that cannot be read gives the same lines as no cache.
-	os.WriteFile(cache, []byte("damaged"), 0666)
-	withDamaged := identityLines(t, cache, root+"/clang")
-	os.Remove(cache)
-	if withNone := identityLines(t, cache, root+"/clang"); withDamaged != withNone {
-		t.Errorf("a damaged cache changed the lines:\n%s\n%s", withDamaged, withNone)
 	}
 }
 
