@@ -109,7 +109,7 @@ func (h *kernelUapiHeaders) DepsMutator(ctx android.BottomUpMutatorContext) {
 	}
 	// Every kernel_build module has the one variant os android, arch common; a module without it
 	// is of another type, and a dependency on it would fail with Soong's missing variant error.
-	variations := ctx.Config().AndroidCommonTarget.Variations()
+	variations := ctx.Config().CompileTargets().AndroidCommonTarget.Variations()
 	if !ctx.OtherModuleDependencyVariantExists(variations, name) {
 		h.refError(ctx, "leads to a module that is not a kernel_build module. %s", qualifiedNameNextStep)
 		return

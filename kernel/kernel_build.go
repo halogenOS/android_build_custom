@@ -243,7 +243,7 @@ func (k *kernelBuild) DepsMutator(ctx android.BottomUpMutatorContext) {
 		}
 	}
 	ctx.AddHostToolDependencies(tools...)
-	ctx.AddFarVariationDependencies(append(ctx.Config().BuildOSTarget.Variations(),
+	ctx.AddFarVariationDependencies(append(ctx.Config().CompileTargets().BuildOSTarget.Variations(),
 		blueprint.Variation{Mutator: "link", Variation: "shared"}), libcryptoTag, "libcrypto")
 }
 

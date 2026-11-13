@@ -860,7 +860,7 @@ func TestNamedModule(t *testing.T) {
 
 func TestNamedModuleErrors(t *testing.T) {
 	onX86 := android.FixtureModifyConfig(func(c android.Config) {
-		c.Targets[android.Android] = []android.Target{{Os: android.Android, Arch: android.Arch{ArchType: android.X86_64, ArchVariant: "silvermont"}}}
+		c.CompileTargets().Targets[android.Android] = []android.Target{{Os: android.Android, Arch: android.Arch{ArchType: android.X86_64, ArchVariant: "silvermont"}}}
 	})
 	cases := []struct {
 		bp      string
@@ -902,7 +902,7 @@ func TestNamedModuleErrors(t *testing.T) {
 
 	// An arm64 kernel fits a device with a 32-bit arm user space.
 	onArm := android.FixtureModifyConfig(func(c android.Config) {
-		c.Targets[android.Android] = []android.Target{{Os: android.Android, Arch: android.Arch{ArchType: android.Arm, ArchVariant: "armv7-a-neon"}}}
+		c.CompileTargets().Targets[android.Android] = []android.Target{{Os: android.Android, Arch: android.Arch{ArchType: android.Arm, ArchVariant: "armv7-a-neon"}}}
 	})
 	prepareKernel(allHostTools, namedAs(":k"), dtboSize, onArm).RunTestWithBp(t, pongLike)
 
