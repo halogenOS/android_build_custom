@@ -29,7 +29,7 @@ type partitionLists struct {
 // the vendor ramdisk modules there. It installs the modules of BOOT_KERNEL_MODULES together with
 // those of its load lists, and it exists when the namespace has any list of the ramdisk.
 func boardPartitionLists(ctx android.LoadHookContext, vars boardVars) []partitionLists {
-	partitionVars := ctx.Config().ProductVariables().PartitionVarsForSoongMigrationOnlyDoNotUse
+	partitionVars := ctx.Config().PartitionVariables()
 	vendor := partitionLists{
 		partition:  vendorPartition,
 		installAll: true,

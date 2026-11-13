@@ -78,7 +78,7 @@ func boardKernelBuildProperties(ctx android.LoadHookContext, vars boardVars) boa
 		p.External_modules.Dirs = vars.words(targetKernelExtModules)
 	}
 
-	partitionVars := ctx.Config().ProductVariables().PartitionVarsForSoongMigrationOnlyDoNotUse
+	partitionVars := ctx.Config().PartitionVariables()
 	if partitionVars.BoardIncludeDtbInBootimg || vars.isTrue(targetNeedsDtboimage) || vars.isTrue(boardKernelSeparatedDtbo) {
 		p.Dt_images.Merge = proptools.StringPtr(mergeNone)
 		if vars.isTrue(boardUsesQcomMergeDtbsScript) {

@@ -14,7 +14,6 @@ import (
 	"android/soong/android"
 
 	"github.com/google/blueprint/pathtools"
-	"github.com/google/blueprint/proptools"
 )
 
 // replacedInstallDirs keeps every other producer out of an install directory that an install
@@ -166,7 +165,7 @@ func writeList(ctx android.SingletonContext, name string, list any) {
 		ctx.Errorf("%s", err.Error())
 		return
 	}
-	out := android.PathForOutput(ctx, name+proptools.String(ctx.Config().ProductVariables().Make_suffix)+".json").String()
+	out := android.PathForOutput(ctx, name+ctx.Config().MakeSuffix()+".json").String()
 	if err := pathtools.WriteFileIfChanged(absoluteOutPath(out), append(content, '\n'), 0666); err != nil {
 		ctx.Errorf("%s", err.Error())
 	}

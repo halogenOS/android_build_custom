@@ -540,7 +540,7 @@ type copyFileEntry struct {
 // an entry without a destination.
 func productCopyFiles(cfg android.Config) []copyFileEntry {
 	var entries []copyFileEntry
-	for _, entry := range cfg.ProductVariables().PartitionVarsForSoongMigrationOnlyDoNotUse.ProductCopyFiles {
+	for _, entry := range cfg.ProductCopyFiles() {
 		if parts := strings.Split(entry, ":"); len(parts) >= 2 {
 			entries = append(entries, copyFileEntry{entry: entry, dest: parts[1]})
 		}
@@ -649,7 +649,7 @@ func (k *kernelBuild) GenerateAndroidBuildActions(ctx android.ModuleContext) {
 // installNamed installs the kernel and dtb.img of the module that BOARD_KERNEL_BUILD_MODULE names
 // and checks the board against it.
 func (k *kernelBuild) installNamed(ctx android.ModuleContext, outs kernelOutputs) {
-	vars := ctx.Config().ProductVariables().PartitionVarsForSoongMigrationOnlyDoNotUse
+	vars := ctx.Config().PartitionVariables()
 	if !k.ExportedToMake() {
 		ctx.ModuleErrorf("BOARD_KERNEL_BUILD_MODULE is set to this module, but its namespace %q is not in PRODUCT_SOONG_NAMESPACES, "+
 			"so Make gets no installed kernel. Add %q to PRODUCT_SOONG_NAMESPACES.", ctx.Namespace().Path, ctx.Namespace().Path)
@@ -688,7 +688,7 @@ func (k *kernelBuild) installNamed(ctx android.ModuleContext, outs kernelOutputs
 		}
 	}
 
-	if binaries := ctx.Config().ProductVariables().BoardKernelBinaries; len(binaries) > 0 {
+	if binaries := ctx.DeviceConfig().BoardKernelBinaries(); len(binaries) > 0 {
 		ctx.ModuleErrorf("BOARD_KERNEL_BUILD_MODULE is set to this module, and BOARD_KERNEL_BINARIES (%s) lists other kernel files. "+
 			"Remove BOARD_KERNEL_BINARIES.", strings.Join(binaries, " "))
 	}
