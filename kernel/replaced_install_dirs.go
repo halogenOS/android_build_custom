@@ -78,6 +78,12 @@ func atOrBelow(path, dir string) bool {
 	return path == dir || strings.HasPrefix(path, dir+"/")
 }
 
+func (s *replacedInstallDirs) IncrementalSupported() bool {
+	// The lists are files written during analysis outside Ninja, so a restored run would not write
+	// a deleted list again.
+	return false
+}
+
 func (s *replacedInstallDirs) GenerateBuildActions(ctx android.SingletonContext) {
 	var replaced []replacedDir
 	var files []installedFile
