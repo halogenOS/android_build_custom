@@ -54,7 +54,10 @@ module copies every header installed by `headers_install` below `usr` and export
 `kernel_uapi_header_dirs` module exports chosen folders below `usr` of a `kernel_uapi_headers`
 module as generated headers: `headers` is the name of that module, and `dirs` lists the folders in
 the order in which they are exported, each a clean relative path listed once. It does not install
-any header itself.
+any header itself. On a board that sets `BOARD_KERNEL_BUILD_MODULE`, `device_kernel_headers` also
+exports `generated_kernel_headers` to the variants of the primary arch, and such a board may not
+have other kernel header directories. Without a kernel module, it exports only
+`TARGET_*_KERNEL_HEADERS`.
 
 The output `.config` of a `kernel_build` module, such as `:Pong-kernel{.config}`, is the
 configuration used to build the kernel: the defconfig with every fragment merged into it. A separate
