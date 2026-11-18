@@ -12,8 +12,6 @@ import (
 	"strings"
 
 	"android/soong/android"
-
-	"github.com/google/blueprint/pathtools"
 )
 
 // replacedInstallDirs keeps every other producer out of an install directory that an install
@@ -171,9 +169,9 @@ func writeList(ctx android.SingletonContext, name string, list any) {
 		ctx.Errorf("%s", err.Error())
 		return
 	}
-	out := android.PathForOutput(ctx, name+ctx.Config().MakeSuffix()+".json").String()
-	if err := pathtools.WriteFileIfChanged(absoluteOutPath(out), append(content, '\n'), 0666); err != nil {
-		ctx.Errorf("%s", err.Error())
+	out := android.PathForOutput(ctx, name+ctx.Config().MakeSuffix()+".json")
+	if err := android.WriteFileToOutputDir(out, append(content, '\n'), 0666); err != nil {
+		ctx.Errorf("could not write %s: %s", out, err)
 	}
 }
 
@@ -205,12 +203,4 @@ func extractedZipPrimaries(productOut string, zips []extractedZip) []string {
 	}
 	slices.Sort(primaries)
 	return slices.Compact(primaries)
-}
-
-// absoluteOutPath makes a path of the out directory absolute; soong_build runs at the tree top.
-func absoluteOutPath(p string) string {
-	if resolved, err := filepath.Abs(p); err == nil {
-		return resolved
-	}
-	return p
 }
