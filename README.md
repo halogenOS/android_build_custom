@@ -16,6 +16,8 @@ Android.bp. Its properties:
 * `image`: the image target, such as `Image`
 * `defconfig` and `config_fragments`: the base configuration and the fragments merged into it in
   order, relative to `arch/<kernel_arch>/configs` of the kernel source
+* `extra_config_fragments`: fragments merged in order after `config_fragments`, relative to the
+  top of the source tree, such as the fragments of a device tree or of a module repository
 * `clang_dir`: the clang directory, relative to the top of the source tree and below
   prebuilts/clang, such as `prebuilts/clang/host/linux-x86/clang-r547379`; without it the
   platform's clang

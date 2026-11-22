@@ -69,6 +69,7 @@ var kernelMockFS = android.MockFS{
 	"kernel/k/arch/arm64/configs/one.config":             nil,
 	"kernel/k/arch/arm64/configs/two.config":             nil,
 	"kernel/dts/qcom/Makefile":                           nil,
+	"device/d/kernel.config":                             nil,
 	"kernel/mods/a/Makefile":                             nil,
 	"kernel/mods/b/c/Makefile":                           nil,
 	"prebuilts/tools-lineage/linux-x86/bin/perl":         nil,
@@ -100,6 +101,7 @@ kernel_build {
     image: "Image",
     defconfig: "gki_defconfig",
     config_fragments: ["one.config", "two.config"],
+    extra_config_fragments: ["device/d/kernel.config"],
     external_modules: {
         root: "kernel/mods",
         dirs: ["a", "b/c"],
@@ -310,7 +312,7 @@ func TestKbuildRule(t *testing.T) {
 	kconfig := m.Rule("kconfig")
 	containsAll(t, "kconfig inputs", strings.Join(kconfig.Implicits.Strings(), " "),
 		"/kconfig.sh", "/bin/clang", "prebuilts/build-tools/linux-x86/bin/make",
-		"configs/gki_defconfig", "configs/one.config", "configs/two.config")
+		"configs/gki_defconfig", "configs/one.config", "configs/two.config", "device/d/kernel.config")
 	if outputs := append(kconfig.ImplicitOutputs.Strings(), kconfig.Output.String()); !strings.HasSuffix(strings.Join(outputs, " "), "/config") {
 		t.Errorf("kconfig outputs: %v", outputs)
 	}
@@ -320,7 +322,8 @@ func TestKbuildRule(t *testing.T) {
 		"NAME=kconfig", `OBJ="$MOD"/kconfig`, "J=$(getconf _NPROCESSORS_ONLN)", `"$MOD"/tools/perl`, "MV=(ARCH=arm64",
 		`{ rm -rf "$OBJ" && mkdir -p "$OBJ"; }`, `configs/gki_defconfig "$OBJ"/.config`, "olddefconfig",
 		`( cd "$TMPDIR" && "$K"/scripts/kconfig/merge_config.sh -m -O "$OBJ" "$OBJ"/.config "$K"/arch/arm64/configs/one.config )`,
-		"olddefconfig", "configs/two.config", "olddefconfig", "CONFIG_MODULE_SIG=y",
+		"olddefconfig", "configs/two.config", "olddefconfig",
+		`"$OBJ"/.config "$T"/device/d/kernel.config )`, "olddefconfig", "CONFIG_MODULE_SIG=y",
 		`write_depfile "$MOD"/kconfig.d`, `check_unchanged "$@"`, `stage "$OBJ"/.config`)
 
 	// No kernel_build module has a checkbuild file, and each has one variant.
@@ -653,6 +656,9 @@ func TestPropertyErrors(t *testing.T) {
 		{`defconfig: "gki_defconfig",`, ``, `defconfig: is required`},
 		{`"two.config"`, `"one.config"`, `config_fragments: "one.config" is listed twice`},
 		{`"two.config"`, `"./two.config"`, `config_fragments: "./two.config" is not a clean relative path`},
+		{`["device/d/kernel.config"]`, `["device/d/kernel.config", "device/d/kernel.config"]`,
+			`extra_config_fragments: "device/d/kernel.config" is listed twice`},
+		{`["device/d/kernel.config"]`, `["/device/d/kernel.config"]`, `extra_config_fragments: "/device/d/kernel.config" is not a clean relative path`},
 		{`extra_source_dirs: ["kernel/dts"],`, `extra_source_dirs: ["kernel"],`,
 			`extra_source_dirs: "kernel" is, contains or lies inside kernel_dir "kernel/k". Remove it from extra_source_dirs.`},
 		{`extra_source_dirs: ["kernel/dts"],`, `extra_source_dirs: ["kernel/mods/a"],`,
@@ -709,6 +715,8 @@ func TestMissingPaths(t *testing.T) {
 		"kernel_dir: kernel/missing does not exist. Sync the kernel repository to that path, or correct kernel_dir.", kernelMockFS)
 	check(strings.Replace(pongLike, `defconfig: "gki_defconfig",`, `defconfig: "missing_defconfig",`, 1),
 		"defconfig: kernel/k/arch/arm64/configs/missing_defconfig does not exist", kernelMockFS)
+	check(strings.Replace(pongLike, `["device/d/kernel.config"]`, `["device/d/missing.config"]`, 1),
+		"extra_config_fragments: device/d/missing.config does not exist. Sync the repository that contains the fragment", kernelMockFS)
 	check(strings.Replace(pongLike, `extra_source_dirs: ["kernel/dts"],`, `extra_source_dirs: ["kernel/nodts"],`, 1),
 		"extra_source_dirs: kernel/nodts does not exist", kernelMockFS)
 	check(strings.Replace(pongLike, `dirs: ["a", "b/c"],`, `dirs: ["a", "z"],`, 1),

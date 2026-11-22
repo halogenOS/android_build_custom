@@ -129,6 +129,10 @@ type kernelBuildProperties struct {
 	// <kernel_dir>/arch/<kernel_arch>/configs.
 	Config_fragments []string
 
+	// Configuration fragments merged in this order after config_fragments, relative to the top of
+	// the source tree, such as the fragments of a device tree or of a module repository.
+	Extra_config_fragments []string
+
 	// The clang directory, relative to the top of the source tree and below prebuilts/clang.
 	// Defaults to the platform's clang directory.
 	Clang_dir *string
@@ -339,6 +343,7 @@ func (k *kernelBuild) checkProperties(ctx android.ModuleContext) {
 		k.errorf(ctx, propDefconfig, "%q is not a clean relative path. %s", *p.Defconfig, setDefconfig)
 	}
 	k.checkPathList(ctx, propConfigFragments, p.Config_fragments, nil)
+	k.checkPathList(ctx, propExtraConfigFragments, p.Extra_config_fragments, nil)
 	if d := p.Clang_dir; d != nil && !(isCleanRelative(*d) && strings.HasPrefix(*d, clangRoot+"/")) {
 		k.errorf(ctx, propClangDir, "%q is not a directory below %s. "+
 			"Set %s to a clang directory below %s, or remove it to use the platform clang.", *d, clangRoot, k.name(propClangDir), clangRoot)
@@ -450,6 +455,9 @@ func (k *kernelBuild) missingPaths(ctx android.ModuleContext) []string {
 			exists(propConfigFragments, path.Join(configs, f),
 				fmt.Sprintf("Add the fragment to the kernel source, or correct %s.", k.name(propConfigFragments)))
 		}
+	}
+	for _, f := range p.Extra_config_fragments {
+		exists(propExtraConfigFragments, f, fmt.Sprintf("Sync the repository that contains the fragment, or correct %s.", k.name(propExtraConfigFragments)))
 	}
 	for _, e := range p.Extra_source_dirs {
 		exists(propExtraSourceDirs, e, fmt.Sprintf("Sync the repository to that path, or correct %s.", k.name(propExtraSourceDirs)))

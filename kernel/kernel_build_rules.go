@@ -218,6 +218,9 @@ func (k *kernelBuild) buildConfigRule(ctx android.ModuleContext, s *kbuildScript
 	for _, f := range s.configFragments() {
 		cmd.Implicit(android.PathForSource(ctx, configs, f))
 	}
+	for _, f := range s.extraConfigFragments() {
+		cmd.Implicit(android.PathForSource(ctx, f))
+	}
 	cmd.ImplicitOutput(config).
 		ImplicitDepFile(android.PathForModuleOut(ctx, "kconfig.d"))
 	rule.Build("kconfig", "kernel configuration of "+ctx.ModuleName())
@@ -325,6 +328,8 @@ func (s *kbuildScript) defconfig() string { return proptools.String(s.props.Defc
 func (s *kbuildScript) extraSourceDirs() []string { return s.props.Extra_source_dirs }
 
 func (s *kbuildScript) configFragments() []string { return s.props.Config_fragments }
+
+func (s *kbuildScript) extraConfigFragments() []string { return s.props.Extra_config_fragments }
 
 func (s *kbuildScript) externalDirs() []string { return s.props.External_modules.Dirs }
 
@@ -478,9 +483,16 @@ func (s *kbuildScript) configuration() string {
 	configs := "\"$K\"/arch/" + shq(s.arch()) + "/configs/"
 	w("cp %s%s \"$OBJ\"/.config || die $?\n", configs, shq(s.defconfig()))
 	b.WriteString("mk -C \"$K\" O=\"$OBJ\" olddefconfig || die $?\n")
+	var fragments []string
 	for _, f := range s.configFragments() {
+		fragments = append(fragments, configs+shq(f))
+	}
+	for _, f := range s.extraConfigFragments() {
+		fragments = append(fragments, treeWord(f))
+	}
+	for _, f := range fragments {
 		// merge_config.sh makes its temporary files in its working directory.
-		w("( cd \"$TMPDIR\" && \"$K\"/scripts/kconfig/merge_config.sh -m -O \"$OBJ\" \"$OBJ\"/.config %s%s ) || die $?\n", configs, shq(f))
+		w("( cd \"$TMPDIR\" && \"$K\"/scripts/kconfig/merge_config.sh -m -O \"$OBJ\" \"$OBJ\"/.config %s ) || die $?\n", f)
 		b.WriteString("mk -C \"$K\" O=\"$OBJ\" olddefconfig || die $?\n")
 	}
 	b.WriteString(`if grep -qx 'CONFIG_MODULE_SIG=y' "$OBJ"/.config; then

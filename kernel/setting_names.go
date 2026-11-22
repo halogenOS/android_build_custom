@@ -13,20 +13,21 @@ import (
 type kernelProperty struct{ name string }
 
 var (
-	propKernelDir           = kernelProperty{"kernel_dir"}
-	propExtraSourceDirs     = kernelProperty{"extra_source_dirs"}
-	propKernelArch          = kernelProperty{"kernel_arch"}
-	propImage               = kernelProperty{"image"}
-	propDefconfig           = kernelProperty{"defconfig"}
-	propConfigFragments     = kernelProperty{"config_fragments"}
-	propClangDir            = kernelProperty{"clang_dir"}
-	propExternalModules     = kernelProperty{"external_modules"}
-	propExternalModulesRoot = kernelProperty{"external_modules.root"}
-	propExternalModulesDirs = kernelProperty{"external_modules.dirs"}
-	propModuleRenames       = kernelProperty{"module_renames"}
-	propDtImages            = kernelProperty{"dt_images"}
-	propDtImagesMerge       = kernelProperty{"dt_images.merge"}
-	propDtboPageSize        = kernelProperty{"dt_images.dtbo_page_size"}
+	propKernelDir            = kernelProperty{"kernel_dir"}
+	propExtraSourceDirs      = kernelProperty{"extra_source_dirs"}
+	propKernelArch           = kernelProperty{"kernel_arch"}
+	propImage                = kernelProperty{"image"}
+	propDefconfig            = kernelProperty{"defconfig"}
+	propConfigFragments      = kernelProperty{"config_fragments"}
+	propExtraConfigFragments = kernelProperty{"extra_config_fragments"}
+	propClangDir             = kernelProperty{"clang_dir"}
+	propExternalModules      = kernelProperty{"external_modules"}
+	propExternalModulesRoot  = kernelProperty{"external_modules.root"}
+	propExternalModulesDirs  = kernelProperty{"external_modules.dirs"}
+	propModuleRenames        = kernelProperty{"module_renames"}
+	propDtImages             = kernelProperty{"dt_images"}
+	propDtImagesMerge        = kernelProperty{"dt_images.merge"}
+	propDtboPageSize         = kernelProperty{"dt_images.dtbo_page_size"}
 )
 
 // settingNames maps a property to the name that the messages of a module use for it, such as the
