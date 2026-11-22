@@ -201,7 +201,7 @@ func (h *kernelUapiHeaders) buildHeaderRule(ctx android.ModuleContext, modOut st
 	w("J=$(%s) || exit $?\n", jobCountCommand)
 	// 2. headers_install, then the check of where each installed header comes from.
 	w("\"$MAKE\" -j\"$J\" -C \"$K\" O=\"$MOD\"/staging ARCH=%s LLVM=1 LLVM_IAS=1 %s PAHOLE="+
-		" headers_install || exit $?\n", shq(info.KernelArch), hostMakeVars)
+		" headers_install || exit $?\n", shq(info.KernelArch), hostMakeVars())
 	w("\"$KIC\" headers -make \"$MAKE\" -staging \"$MOD\"/staging -next-step %s %s || exit $?\n",
 		shq(info.AddSourceDirStep), strings.Join(allow, " "))
 	// 3. The cleaner, run from the tree top.

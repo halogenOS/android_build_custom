@@ -201,6 +201,13 @@ type dependencyTag struct {
 
 var libcryptoTag = dependencyTag{name: "libcrypto"}
 
+// kbuildHostLibraries is the host static library of build/custom/kernel that links the libraries
+// of external/elfutils for the host programs of the kernel build. Every kernel_build module
+// depends on it, so that external/elfutils grants its visibility to that one package.
+const kbuildHostLibraries = "kbuild_host_libraries"
+
+var hostLibrariesTag = dependencyTag{name: kbuildHostLibraries}
+
 func (k *kernelBuild) externalModulesSet() bool {
 	return k.properties.External_modules.Root != nil || k.properties.External_modules.Dirs != nil
 }
@@ -233,7 +240,7 @@ func missingQcomTools(ctx interface{ OtherModuleExists(string) bool }) []string 
 }
 
 func (k *kernelBuild) DepsMutator(ctx android.BottomUpMutatorContext) {
-	tools := []string{"dtc", "depmod", "kbuild_input_check", "kernel_output_files", "soong_zip"}
+	tools := []string{"dtc", "depmod", "lz4", "kbuild_input_check", "kernel_output_files", "soong_zip"}
 	if k.dtImagesSet() {
 		tools = append(tools, "mkdtboimg", "zipsync")
 		if k.qcomMerge() {
@@ -247,8 +254,11 @@ func (k *kernelBuild) DepsMutator(ctx android.BottomUpMutatorContext) {
 		}
 	}
 	ctx.AddHostToolDependencies(tools...)
-	ctx.AddFarVariationDependencies(append(ctx.Config().CompileTargets().BuildOSTarget.Variations(),
-		blueprint.Variation{Mutator: "link", Variation: "shared"}), libcryptoTag, "libcrypto")
+	hostVariations := ctx.Config().CompileTargets().BuildOSTarget.Variations()
+	ctx.AddFarVariationDependencies(append(hostVariations, blueprint.Variation{Mutator: "link", Variation: "shared"}),
+		libcryptoTag, "libcrypto")
+	ctx.AddFarVariationDependencies(append(hostVariations, blueprint.Variation{Mutator: "link", Variation: "static"}),
+		hostLibrariesTag, kbuildHostLibraries)
 }
 
 // isCleanRelative reports a non-empty relative path that equals its cleaned form, is not `.` and

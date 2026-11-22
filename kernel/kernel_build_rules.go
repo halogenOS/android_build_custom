@@ -7,20 +7,32 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"android/soong/android"
+	"android/soong/cc"
 
 	"github.com/google/blueprint/proptools"
 )
 
+// hostMakeVars gives the make variables of the host programs that kbuild builds and runs, which the
+// kbuild rule and the header rule share. The programs are compiled and linked against the glibc
+// sysroot of the tree, and compiled with the further cflags, bash words inside double quotes.
+func hostMakeVars(cflags ...string) string {
+	return `"HOSTCFLAGS=` + words(append([]string{"--sysroot=$SYSROOT"}, cflags...)...) +
+		`" "HOSTLDFLAGS=--sysroot=$SYSROOT -fuse-ld=lld --rtlib=compiler-rt"`
+}
+
 // What the kbuild rule and the header rule share.
 const (
-	// hostMakeVars are the make variables of the host programs kbuild builds and runs. They are
-	// compiled and linked against the glibc sysroot of the tree.
-	hostMakeVars = `"HOSTCFLAGS=--sysroot=$SYSROOT" "HOSTLDFLAGS=--sysroot=$SYSROOT -fuse-ld=lld --rtlib=compiler-rt"`
 	// jobCountCommand prints the number of jobs make runs with.
 	jobCountCommand = "getconf _NPROCESSORS_ONLN"
+	// hostLinkLibraries are the libraries that Soong links with every glibc host program
+	// (build/soong/cc/linker.go, checked 2026-11-22). The host static libraries that Soong builds
+	// also rely on them. cc gives them in no provider, so TestHostLinkLibraries compares this list
+	// with the libraries of a link that cc writes.
+	hostLinkLibraries = "-ldl -lpthread -lm -lrt"
 )
 
 // kernelSourceDirs lists the source directories of a kernel: kernel_dir, extra_source_dirs and,
@@ -98,6 +110,48 @@ func libcryptoPath(ctx android.ModuleContext) android.Path {
 	return lib
 }
 
+// hostLibraries is what kbuild_host_libraries gives the host programs of the kernel build, such as
+// libelf for objtool and libdw for gendwarfksyms, as cc
+// gives it to a module that links the library.
+type hostLibraries struct {
+	// archives are the archive of kbuild_host_libraries and those of the static libraries it
+	// links, in link order.
+	archives android.Paths
+	// includeDirs and systemIncludeDirs are the include directories that it exports, for -I and
+	// -isystem.
+	includeDirs, systemIncludeDirs android.Paths
+}
+
+// cflags are the compiler flags of the include directories, -I and -isystem as cc writes them, in
+// bash words.
+func (l hostLibraries) cflags() []string {
+	var flags []string
+	for _, d := range l.includeDirs {
+		flags = append(flags, "-I"+treeWord(d.String()))
+	}
+	for _, d := range l.systemIncludeDirs {
+		flags = append(flags, "-isystem", treeWord(d.String()))
+	}
+	return flags
+}
+
+// readHostLibraries reads the hostLibraries from the cc providers of kbuild_host_libraries.
+func readHostLibraries(ctx android.ModuleContext) hostLibraries {
+	var libs hostLibraries
+	ctx.VisitDirectDepsProxy(func(m android.ModuleProxy) {
+		if ctx.OtherModuleDependencyTag(m) != hostLibrariesTag {
+			return
+		}
+		if info, ok := android.OtherModuleProvider(ctx, m, cc.StaticLibraryInfoProvider); ok {
+			libs.archives = info.TransitiveStaticLibrariesForOrdering.ToList()
+		}
+		if info, ok := android.OtherModuleProvider(ctx, m, cc.FlagExporterInfoProvider); ok {
+			libs.includeDirs, libs.systemIncludeDirs = info.IncludeDirs, info.SystemIncludeDirs
+		}
+	})
+	return libs
+}
+
 func (k *kernelBuild) buildRules(ctx android.ModuleContext, outs kernelOutputs) {
 	p := &k.properties
 	kernelDir := proptools.String(p.Kernel_dir)
@@ -113,13 +167,20 @@ func (k *kernelBuild) buildRules(ctx android.ModuleContext, outs kernelOutputs) 
 
 	dtc := ctx.Config().HostToolPath(ctx, "dtc")
 	depmod := ctx.Config().HostToolPath(ctx, "depmod")
-	// kbuild runs dtc and depmod outside a sandbox by the installed paths the rule names below, so it
-	// takes from their packaging specs only the shared libraries they load.
-	specs, _ := hostToolDeps(ctx, []string{"dtc", "depmod"})
+	lz4 := ctx.Config().HostToolPath(ctx, "lz4")
+	// kbuild runs dtc, depmod and lz4 outside a sandbox, by the installed paths that the rule lists
+	// below. So the rule uses from their packaging specs only the shared libraries they load.
+	specs, _ := hostToolDeps(ctx, []string{"dtc", "depmod", "lz4"})
 	libraries := toolLibraries(specs)
 	libcrypto := libcryptoPath(ctx)
 	if libcrypto == nil {
 		ctx.ModuleErrorf("no output of the host shared libcrypto. Sync external/boringssl, which defines libcrypto.")
+		return
+	}
+	hostLibs := readHostLibraries(ctx)
+	if len(hostLibs.archives) == 0 {
+		ctx.ModuleErrorf("Soong does not build an archive of %s. Sync external/elfutils, which defines the libraries that %s links.",
+			kbuildHostLibraries, kbuildHostLibraries)
 		return
 	}
 
@@ -133,8 +194,10 @@ func (k *kernelBuild) buildRules(ctx android.ModuleContext, outs kernelOutputs) 
 		clangDir:      clangDir,
 		dtc:           dtc.String(),
 		depmod:        depmod.String(),
+		lz4:           lz4.String(),
 		libraries:     libraries.Strings(),
 		libcrypto:     libcrypto.String(),
+		hostLibs:      hostLibs,
 		inputCheck:    ctx.Config().HostToolPath(ctx, "kbuild_input_check").String(),
 		outputFiles:   ctx.Config().HostToolPath(ctx, "kernel_output_files").String(),
 		soongZip:      ctx.Config().HostToolPath(ctx, "soong_zip").String(),
@@ -160,8 +223,10 @@ func (k *kernelBuild) buildRules(ctx android.ModuleContext, outs kernelOutputs) 
 		BuiltTool("soong_zip").
 		ImplicitTool(dtc).
 		ImplicitTool(depmod).
+		ImplicitTool(lz4).
 		ImplicitTools(libraries).
-		ImplicitTool(libcrypto)
+		ImplicitTool(libcrypto).
+		Implicits(hostLibs.archives)
 	cmd := shellRule{
 		name:     "kbuild",
 		modOut:   modOut,
@@ -300,11 +365,13 @@ type kbuildScript struct {
 	// externalRoot is external_modules.root, empty when external_modules is not set.
 	externalRoot string
 	// sourceDirs are the kernel's source directories and sourceEntries their top-level entries.
-	sourceDirs, sourceEntries []string
-	clangDir                  string
-	dtc, depmod, libcrypto    string
-	// libraries are the shared libraries dtc and depmod load.
+	sourceDirs, sourceEntries   []string
+	clangDir                    string
+	dtc, depmod, lz4, libcrypto string
+	// libraries are the shared libraries dtc, depmod and lz4 load.
 	libraries []string
+	// hostLibs are the libraries that the host programs of the kernel build link.
+	hostLibs hostLibraries
 	// inputCheck, outputFiles and soongZip are the Go host tools kbuild_input_check,
 	// kernel_output_files and soong_zip.
 	inputCheck, outputFiles, soongZip string
@@ -376,7 +443,13 @@ func (s *kbuildScript) toolVariables() string {
 	w("MAKE=\"$T\"/%s/make\n", buildToolsBin)
 	w("CLANG=%s\n", treeWord(s.clangDir))
 	w("SYSROOT=\"$T\"/%s\n", glibcSysroot)
-	w("DTC=%s\nLIBCRYPTO=%s\nLIBCRYPTO_DIR=%s\n", treeWord(s.dtc), treeWord(s.libcrypto), treeWord(filepath.Dir(s.libcrypto)))
+	w("DTC=%s\nLZ4=%s\nLIBCRYPTO=%s\nLIBCRYPTO_DIR=%s\n", treeWord(s.dtc), treeWord(s.lz4), treeWord(s.libcrypto),
+		treeWord(filepath.Dir(s.libcrypto)))
+	archives := make([]string, len(s.hostLibs.archives))
+	for i, a := range s.hostLibs.archives {
+		archives[i] = treeWord(a.String())
+	}
+	w("HOSTLIBS=(%s)\nHOSTLIB_CFLAGS=(%s)\n", words(archives...), words(s.hostLibs.cflags()...))
 	return b.String()
 }
 
@@ -441,7 +514,7 @@ export KBUILD_BUILD_TIMESTAMP="$timestamp"
 		b.WriteString(" && echo " + shq(e))
 	}
 	b.WriteString(" && echo " + shq(s.externalRoot))
-	w(" && \"$KIC\" identity -cache \"$MOD\"/toolchain.hashes -link-targets \"$T\"/%s \"$CLANG\" \"$MAKE\""+
+	w(" && \"$KIC\" identity -cache \"$MOD\"/toolchain.hashes -link-targets \"$T\"/%s \"$CLANG\" \"$MAKE\" \"$LZ4\" \"${HOSTLIBS[@]}\""+
 		" \"$T\"/%s/flex \"$T\"/%s/bison \"$T\"/%s/m4 \"$T\"/%s \"$T\"/%s \"$T\"/%s \"$SYSROOT\"; } > \"$TMPDIR\"/toolchain.id || die $?\n",
 		buildToolsPath, buildToolsBin, buildToolsBin, buildToolsBin, perlPath, bisonData, perlBase)
 	b.WriteString(`if ! cmp -s "$TMPDIR"/toolchain.id "$TID"; then
@@ -462,9 +535,12 @@ func (s *kbuildScript) makeSetup() string {
 	w("J=$(%s) || die $?\n", jobCountCommand)
 	w("ln -sfn \"$DTC\" \"$MOD\"/tools/dtc && ln -sfn %s \"$MOD\"/tools/depmod && ln -sfn \"$T\"/%s \"$MOD\"/tools/perl || die $?\n",
 		treeWord(s.depmod), perlPath)
-	w("MV=(ARCH=%s LLVM=1 LLVM_IAS=1 LEX=\"$T\"/%s/flex YACC=\"$T\"/%s/bison M4=\"$T\"/%s/m4 DTC_EXT=\"$DTC\""+
-		" %s \"CRYPTO_CFLAGS=-I$T/%s\" \"CRYPTO_LIBS=$LIBCRYPTO -Wl,-rpath,$LIBCRYPTO_DIR\" PAHOLE=)\n",
-		shq(s.arch()), buildToolsBin, buildToolsBin, buildToolsBin, hostMakeVars, boringsslHeader)
+	// Every host program that links a library of kbuild_host_libraries links all of them.
+	w("HOSTLIBS_LINK=\"${HOSTLIBS[*]} %s\"\n", hostLinkLibraries)
+	w("MV=(ARCH=%s LLVM=1 LLVM_IAS=1 LEX=\"$T\"/%s/flex YACC=\"$T\"/%s/bison M4=\"$T\"/%s/m4 DTC_EXT=\"$DTC\" LZ4=\"$LZ4\""+
+		" %s \"CRYPTO_CFLAGS=-I$T/%s\" \"CRYPTO_LIBS=$LIBCRYPTO -Wl,-rpath,$LIBCRYPTO_DIR\""+
+		" \"LIBELF_FLAGS=${HOSTLIB_CFLAGS[*]}\" \"LIBELF_LIBS=$HOSTLIBS_LINK\" \"HOSTLDLIBS_gendwarfksyms=$HOSTLIBS_LINK\" PAHOLE=)\n",
+		shq(s.arch()), buildToolsBin, buildToolsBin, buildToolsBin, hostMakeVars("${HOSTLIB_CFLAGS[*]}"), boringsslHeader)
 	b.WriteString("mk() { \"$MAKE\" -j\"$J\" \"$@\" \"${MV[@]}\"; }\n")
 	return b.String()
 }
@@ -581,7 +657,11 @@ mkdir -p "$MOD"/zip || die $?
 	for _, a := range allow {
 		b.WriteString(" -allow " + a)
 	}
-	w(" -toolchain \"$CLANG\" -toolchain \"$SYSROOT\" -toolchain \"$T\"/%s || die $?\n", boringsslHeader)
+	w(" -toolchain \"$CLANG\" -toolchain \"$SYSROOT\" -toolchain \"$T\"/%s", boringsslHeader)
+	for _, d := range slices.Concat(s.hostLibs.includeDirs, s.hostLibs.systemIncludeDirs) {
+		b.WriteString(" -toolchain " + treeWord(d.String()))
+	}
+	b.WriteString(" || die $?\n")
 
 	// The depfile, then the check for inputs changed during the run.
 	w("set -- %s\n", words(s.depfileEntries()...))

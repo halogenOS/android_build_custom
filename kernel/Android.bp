@@ -126,6 +126,19 @@ blueprint_go_binary {
     testSrcs: ["kernel_partition_modules_builder/kernel_partition_modules_builder_test.go"],
 }
 
+// The host libraries that the host programs of kernel_build link: libelf for objtool, and libdw for
+// gendwarfksyms. kernel_build reads their archives and include directories from this module, so
+// external/elfutils lists only this package in the visibility of its libraries. libdw is built
+// for 64-bit hosts only.
+cc_library_host_static {
+    name: "kbuild_host_libraries",
+    compile_multilib: "64",
+    whole_static_libs: [
+        "libdw",
+        "libelf",
+    ],
+}
+
 kernel_uapi_headers {
     name: "generated_kernel_includes",
     licenses: ["linux_kernel_headers_license"],

@@ -162,8 +162,12 @@ built from source.
 The module type builds kernels that build with clang and `LLVM=1` and whose host programs build
 against the glibc 2.17 sysroot of the platform's prebuilts. Kernels of version 6.11 and newer can
 no longer use that sysroot's headers, so 6.11 is the first kernel version not supported by the
-module type. It does not build the image targets `Image.lz4` and `Image.lzma`: the build provides no
-lz4, lz4c, lzma or lzop.
+module type. kbuild uses the host lz4 built from `external/lz4` as `LZ4` and gets no lz4c, lzma or
+lzop, so the module type does not build the image target `Image.lzma` or kernels that run lz4c.
+objtool links the host static libelf and gendwarfksyms the host static libdw, both built from
+`external/elfutils`, through the module `kbuild_host_libraries` of build/custom/kernel, the one
+package that the visibility of the two libraries lists for the kernel build. The include
+directories of both reach every host program through `HOSTCFLAGS`.
 
 `kernel_dir` has to be a `git checkout` with at least one commit: the kernel's reported build date
 is the date of its last commit, and the build falls back to no other date, so a kernel source

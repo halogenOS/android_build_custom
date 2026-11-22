@@ -44,7 +44,7 @@ func (m *testHostTool) GenerateAndroidBuildActions(ctx android.ModuleContext) {
 func (m *testHostTool) HostToolPath() android.OptionalPath { return m.path }
 
 // The host tools the kernel module types depend on.
-var allHostTools = []string{"dtc", "depmod", "kbuild_input_check", "kernel_output_files", "soong_zip", "mkdtboimg",
+var allHostTools = []string{"dtc", "depmod", "lz4", "kbuild_input_check", "kernel_output_files", "soong_zip", "mkdtboimg",
 	"zipsync", "merge_dtbs", "fdtget", "fdtoverlay", "fdtoverlaymerge", "fdtput", "ufdt_apply_overlay",
 	"kernel_partition_modules_builder", "kernel_modules_builder", "merge_zips"}
 
@@ -84,6 +84,16 @@ func prepareKernelWithFS(tools []string, fs android.MockFS, extra ...android.Fix
 		hostToolsFixture(tools),
 		android.FixtureRegisterWithContext(registerBuildComponents),
 		android.FixtureAddTextFile("libcrypto/Android.bp", `cc_library { name: "libcrypto", host_supported: true }`),
+		// kbuild_host_libraries as build/custom/kernel/Android.bp defines it, and a libelf and a libdw
+		// whose visibility lists only that package, as external/elfutils is to list it.
+		android.FixtureAddTextFile("build/custom/kernel/Android.bp",
+			`cc_library_host_static { name: "kbuild_host_libraries", compile_multilib: "64", whole_static_libs: ["libdw", "libelf"] }`),
+		android.FixtureAddTextFile("libelf/Android.bp",
+			`cc_library { name: "libelf", host_supported: true, export_include_dirs: ["include"], visibility: ["//build/custom/kernel"] }`),
+		android.FixtureAddFile("libelf/include/libelf.h", nil),
+		android.FixtureAddTextFile("libdw/Android.bp",
+			`cc_library { name: "libdw", host_supported: true, device_supported: false, export_include_dirs: ["include"], visibility: ["//build/custom/kernel"] }`),
+		android.FixtureAddFile("libdw/include/elfutils/libdw.h", nil),
 		fs.AddToFixture(),
 	}, extra...)...)
 }
@@ -199,10 +209,12 @@ func TestKbuildRule(t *testing.T) {
 	containsAll(t, "inputs", strings.Join(rule.Implicits.Strings(), " "),
 		"git_state.txt", "/config", "prebuilts/tools-lineage/linux-x86/bin/perl", "/bin/clang",
 		"prebuilts/build-tools/linux-x86/bin/make")
-	// The Go host tools BuiltTool declares, the two tools kbuild calls and the host libcrypto.
+	// The check covers the Go host tools that BuiltTool declares, the three tools that kbuild calls,
+	// the host libcrypto and the archive of kbuild_host_libraries.
 	containsAll(t, "tools", strings.Join(rule.RuleParams.CommandDeps, " "),
-		"bin/kbuild_input_check", "bin/kernel_output_files", "bin/soong_zip", "bin/dtc", "bin/depmod",
+		"bin/kbuild_input_check", "bin/kernel_output_files", "bin/soong_zip", "bin/dtc", "bin/depmod", "bin/lz4",
 		"libcrypto/linux_glibc_x86_64_shared/libcrypto.so")
+	containsAll(t, "inputs", strings.Join(rule.Implicits.Strings(), " "), "build/custom/kernel/kbuild_host_libraries/linux_glibc_x86_64_static/kbuild_host_libraries.a")
 
 	// The step's shell reads the inner script from kbuild.sh, which is an input of the rule, and
 	// starts it in the kbuild rule's own session with the environment: the fixed base environment of
@@ -223,6 +235,12 @@ func TestKbuildRule(t *testing.T) {
 	script := ruleScript(t, result, m, "kbuild")
 	checkShellSyntax(t, "kbuild", cmd, script)
 	containsAll(t, "script", script, "NAME=kbuild", `LOCK="$MOD/$NAME.lock"`, `PGIDF="$MOD/$NAME.pgid"`)
+	if !regexp.MustCompile(`\nHOSTLIBS=\([^\n]*/kbuild_host_libraries/linux_glibc_x86_64_static/kbuild_host_libraries\.a[ )]`).MatchString(script) {
+		t.Errorf("the script does not list the archive of kbuild_host_libraries in HOSTLIBS")
+	}
+	// The include directories that libdw and libelf export reach the host programs through
+	// kbuild_host_libraries.
+	containsAll(t, "script", script, "\nHOSTLIB_CFLAGS=(-I\"$T\"/libdw/include -I\"$T\"/libelf/include)\n")
 
 	// The order of the inner script: the lock, the wait for it with the process group kill, the
 	// process group file, TMPDIR, the start time, the marker, the links, the identity, the reset,
@@ -240,16 +258,18 @@ func TestKbuildRule(t *testing.T) {
 		"read -r commit ctime _ <", `date -u -d "@$ctime"`,
 		"KBUILD_BUILD_USER=build-user KBUILD_BUILD_HOST=build-host KBUILD_BUILD_VERSION=1", `KBUILD_BUILD_TIMESTAMP="$timestamp"`,
 		`"$CLANG"/bin/clang --version && echo arm64 && echo "$T" && echo kernel/k && echo kernel/dts && echo kernel/mods`,
-		`"$KIC" identity -cache "$MOD"/toolchain.hashes -link-targets "$T"/prebuilts/build-tools/path/linux-x86 "$CLANG" "$MAKE"`,
+		`"$KIC" identity -cache "$MOD"/toolchain.hashes -link-targets "$T"/prebuilts/build-tools/path/linux-x86 "$CLANG" "$MAKE" "$LZ4" "${HOSTLIBS[@]}"`,
 		"bin/flex", "bin/bison", "bin/m4", "prebuilts/tools-lineage/linux-x86/bin/perl", "prebuilts/build-tools/common/bison",
 		"prebuilts/tools-lineage/common/perl-base", `"$SYSROOT"; } > "$TMPDIR"/toolchain.id`,
 		`cmp -s "$TMPDIR"/toolchain.id "$TID"`, `rm -rf "$OBJ" "$STG"`,
 		`mkdir -p "${TID%/*}"`, `stage "$TMPDIR"/toolchain.id "$TID" || die $?`,
 		"J=$(getconf _NPROCESSORS_ONLN)",
 		`"$MOD"/tools/dtc`, `"$MOD"/tools/depmod`, `"$MOD"/tools/perl`,
-		"MV=(ARCH=arm64 LLVM=1 LLVM_IAS=1 LEX=", "YACC=", "M4=", `DTC_EXT="$DTC"`, `"HOSTCFLAGS=--sysroot=$SYSROOT"`,
+		`HOSTLIBS_LINK="${HOSTLIBS[*]} -ldl -lpthread -lm -lrt"`,
+		"MV=(ARCH=arm64 LLVM=1 LLVM_IAS=1 LEX=", "YACC=", "M4=", `DTC_EXT="$DTC" LZ4="$LZ4"`, `"HOSTCFLAGS=--sysroot=$SYSROOT ${HOSTLIB_CFLAGS[*]}"`,
 		`"HOSTLDFLAGS=--sysroot=$SYSROOT -fuse-ld=lld --rtlib=compiler-rt"`, `"CRYPTO_CFLAGS=-I$T/external/boringssl/src/include"`,
-		`"CRYPTO_LIBS=$LIBCRYPTO -Wl,-rpath,$LIBCRYPTO_DIR" PAHOLE=)`, `"$MAKE" -j"$J"`,
+		`"CRYPTO_LIBS=$LIBCRYPTO -Wl,-rpath,$LIBCRYPTO_DIR"`, `"LIBELF_FLAGS=${HOSTLIB_CFLAGS[*]}"`,
+		`"LIBELF_LIBS=$HOSTLIBS_LINK" "HOSTLDLIBS_gendwarfksyms=$HOSTLIBS_LINK" PAHOLE=)`, `"$MAKE" -j"$J"`,
 		`mkdir -p "$OBJ" || die $?`, `/config "$OBJ"/.config || die $?`,
 		"-delete", `rm -rf "$STG" && mkdir -p "$STG"`, "^CONFIG_[A-Za-z0-9_]*=m$",
 		`O="$OBJ" Image dtbs modules || die`, `INSTALL_MOD_PATH="$STG" INSTALL_MOD_STRIP=1 modules_install`,
@@ -261,7 +281,7 @@ func TestKbuildRule(t *testing.T) {
 		`"$KOF" modules -staging "$STG" -out "$MOD"/modules_flat -renames-name module_renames -rename`, "wlan.ko:qca.ko", "zip/modules.zip", "zip/dtbs.zip",
 		`"$KIC" check -make "$MAKE" -objdir "$OBJ" -srctree "$K" -scan "$OBJ"`,
 		"-next-step 'Add the directory that contains these files to extra_source_dirs.'", `-allow "$T"/kernel/k -allow "$T"/kernel/dts -allow "$T"/kernel/mods`,
-		`-toolchain "$CLANG" -toolchain "$SYSROOT" -toolchain "$T"/external/boringssl/src/include`,
+		`-toolchain "$CLANG" -toolchain "$SYSROOT" -toolchain "$T"/external/boringssl/src/include -toolchain "$T"/libdw/include -toolchain "$T"/libelf/include`,
 		`write_depfile "$MOD"/kbuild.d`, `-list "$MOD"/toolchain_reads.txt`,
 		`check_unchanged "$@" "${reads[@]}"`, `stage "$OBJ"/arch/arm64/boot/Image`, `stage "$OBJ"/System.map`,
 		`stage "$MOD"/zip/modules.zip`, `stage "$MOD"/zip/dtbs.zip`, `rm -f "$MOD"/kbuild.started`)
@@ -332,6 +352,22 @@ func TestKbuildRule(t *testing.T) {
 	}
 	if v := result.ModuleVariantsForTests("k"); len(v) != 1 {
 		t.Errorf("variants: %v", v)
+	}
+}
+
+// TestHostLinkLibraries checks that hostLinkLibraries are the libraries, in order, that cc links
+// with a glibc host program that names no library of its own.
+func TestHostLinkLibraries(t *testing.T) {
+	result := cc.PrepareForTestWithCcDefaultModules.RunTestWithBp(t, `cc_binary_host { name: "probe", srcs: ["probe.c"] }`)
+	ldFlags := result.ModuleForTests(t, "probe", result.Config.CompileTargets().BuildOSTarget.String()).Rule("ld").Args["ldFlags"]
+	var libraries []string
+	for _, f := range strings.Fields(ldFlags) {
+		if strings.HasPrefix(f, "-l") {
+			libraries = append(libraries, f)
+		}
+	}
+	if got := strings.Join(libraries, " "); got != hostLinkLibraries {
+		t.Errorf("cc links a glibc host program with %q, and hostLinkLibraries is %q", got, hostLinkLibraries)
 	}
 }
 
