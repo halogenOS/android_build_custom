@@ -117,15 +117,18 @@ func (v kernelVersion) atLeast(o kernelVersion) bool {
 
 func (v kernelVersion) String() string { return fmt.Sprintf("%d.%d", v.version, v.patchLevel) }
 
-// From 6.11 the host programs of a kernel need the host sysroot.
-var hostSysrootFrom = kernelVersion{6, 11}
+// boardKernelVersionLimit is the first kernel version that the board kernel variables refuse.
+// LineageOS builds the host programs of such kernels against the libc of the host, and the board
+// kernel variables keep the kernels they build below that version until a newer kernel built by a
+// kernel_build module has booted on a device.
+var boardKernelVersionLimit = kernelVersion{6, 11}
 
 // sourceFileSystem is the file system of the source tree, which the context of a load hook has
 // through blueprint, although android.LoadHookContext does not declare it.
 type sourceFileSystem interface{ Fs() pathtools.FileSystem }
 
-// checkKernelVersion reports a kernel source of version 6.11 or newer, which kernel_build does not
-// build. A kernel source that does not exist is left to kernel_build.
+// checkKernelVersion reports a kernel source of boardKernelVersionLimit or newer. A kernel source
+// that does not exist is left to kernel_build.
 func checkKernelVersion(ctx android.LoadHookContext, kernelDir string) {
 	if !android.ExistentPathForSource(ctx, kernelDir).Valid() {
 		return
@@ -141,9 +144,10 @@ func checkKernelVersion(ctx android.LoadHookContext, kernelDir string) {
 		ctx.ModuleErrorf("%s %s: %s. Set %s to a Linux kernel source.", targetKernelSource, kernelDir, err, targetKernelSource)
 		return
 	}
-	if v.atLeast(hostSysrootFrom) {
-		ctx.ModuleErrorf("%s %s contains Linux %s, and kernels %s and newer are not supported, since their host programs need "+
-			"the host sysroot. Use a kernel source below %s.", targetKernelSource, kernelDir, v, hostSysrootFrom, hostSysrootFrom)
+	if v.atLeast(boardKernelVersionLimit) {
+		ctx.ModuleErrorf("%s %s contains Linux %s, and the board kernel variables support kernels below %s only. "+
+			"Use a kernel source below %s, or build the kernel with a kernel_build module and set BOARD_KERNEL_BUILD_MODULE to it "+
+			"in place of the board kernel variables.", targetKernelSource, kernelDir, v, boardKernelVersionLimit, boardKernelVersionLimit)
 	}
 }
 

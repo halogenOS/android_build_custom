@@ -168,9 +168,10 @@ build with the next step, and so does a board that sets `BOARD_KERNEL_BUILD_MODU
 built from source.
 
 The module type builds kernels that build with clang and `LLVM=1` and whose host programs build
-against the glibc 2.17 sysroot of the platform's prebuilts. Kernels of version 6.11 and newer can
-no longer use that sysroot's headers, so 6.11 is the first kernel version not supported by the
-module type. kbuild uses the host lz4 built from `external/lz4` as `LZ4` and gets no lz4c, lzma or
+against the glibc 2.17 sysroot of the platform's prebuilts. The module type checks no kernel
+version, and it builds 6.12 kernels, such as the one of the goldfish emulator boards. The board
+kernel variables described above refuse kernels of version 6.11 and newer: a board with such a
+kernel writes a `kernel_build` module and sets `BOARD_KERNEL_BUILD_MODULE` to it. kbuild uses the host lz4 built from `external/lz4` as `LZ4` and gets no lz4c, lzma or
 lzop, so the module type does not build the image target `Image.lzma` or kernels that run lz4c.
 objtool links the host static libelf and gendwarfksyms the host static libdw, both built from
 `external/elfutils`, through the module `kbuild_host_libraries` of build/custom/kernel, the one

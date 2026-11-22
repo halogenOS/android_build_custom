@@ -472,8 +472,9 @@ func TestBoardKernelErrors(t *testing.T) {
 			v.BoardPrebuiltDtbDir = "device/d/dtbs"
 		})}, "BOARD_PREBUILT_DTBIMAGE_DIR (device/d/dtbs) makes a second dtb.img. Remove BOARD_PREBUILT_DTBIMAGE_DIR."},
 		{func(v map[string]string) {}, []android.FixturePreparer{dtboSize, withKernelVersion("6", "11")},
-			"TARGET_KERNEL_SOURCE kernel/k contains Linux 6.11, and kernels 6.11 and newer are not supported, since their host " +
-				"programs need the host sysroot. Use a kernel source below 6.11."},
+			"TARGET_KERNEL_SOURCE kernel/k contains Linux 6.11, and the board kernel variables support kernels below 6.11 only. " +
+				"Use a kernel source below 6.11, or build the kernel with a kernel_build module and set BOARD_KERNEL_BUILD_MODULE to it " +
+				"in place of the board kernel variables."},
 		{func(v map[string]string) { v["TARGET_KERNEL_SOURCE"] = "kernel/dts" }, nil,
 			"TARGET_KERNEL_SOURCE kernel/dts contains no Makefile. Sync the kernel repository to kernel/dts, or correct TARGET_KERNEL_SOURCE."},
 		{func(v map[string]string) {}, []android.FixturePreparer{dtboSize, android.FixtureOverrideTextFile("kernel/k/Makefile", "VERSION = 5\n")},
