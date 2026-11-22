@@ -47,6 +47,7 @@ func boardKernelBuildProperties(ctx android.LoadHookContext, vars boardVars) boa
 		propExternalModules:     targetKernelExtModules.name,
 		propExternalModulesRoot: targetKernelExtModuleRoot.name,
 		propExternalModulesDirs: targetKernelExtModules.name,
+		propExternalKbuildDirs:  targetKernelExtModules.name,
 		propModuleRenames:       targetModuleAliases.name,
 		propDtImages:            dtImagesVars,
 		propDtImagesMerge:       boardUsesQcomMergeDtbsScript.name,
@@ -74,8 +75,15 @@ func boardKernelBuildProperties(ctx android.LoadHookContext, vars boardVars) boa
 		names[propClangDir] = targetKernelClangVersion.name
 	}
 	if vars.isSet(targetKernelExtModules) {
-		p.External_modules.Root = vars.optional(targetKernelExtModuleRoot)
-		p.External_modules.Dirs = vars.words(targetKernelExtModules)
+		tree := externalModuleTree{Root: vars.optional(targetKernelExtModuleRoot)}
+		for _, word := range vars.words(targetKernelExtModules) {
+			if dir, kbuildOnly := strings.CutSuffix(word, kbuildDirSuffix); kbuildOnly {
+				tree.Kbuild_dirs = append(tree.Kbuild_dirs, dir)
+			} else {
+				tree.Dirs = append(tree.Dirs, word)
+			}
+		}
+		p.External_modules = []externalModuleTree{tree}
 	}
 
 	partitionVars := ctx.Config().PartitionVariables()
@@ -95,6 +103,10 @@ func boardKernelBuildProperties(ctx android.LoadHookContext, vars boardVars) boa
 	}
 	return boardKernelBuild{properties: p, names: names, sourceDirSteps: steps}
 }
+
+// kbuildDirSuffix ends a word of TARGET_KERNEL_EXT_MODULES that names a directory of
+// external_modules.kbuild_dirs.
+const kbuildDirSuffix = ":kbuild"
 
 // kernelVersion is the version of a kernel source: VERSION and PATCHLEVEL of its Makefile.
 type kernelVersion struct{ version, patchLevel int }
@@ -124,14 +136,7 @@ func checkKernelVersion(ctx android.LoadHookContext, kernelDir string) {
 			targetKernelSource, kernelDir, kernelDir, targetKernelSource)
 		return
 	}
-	ctx.AddNinjaFileDeps(makefile)
-	r, err := ctx.(sourceFileSystem).Fs().Open(makefile)
-	if err != nil {
-		ctx.ModuleErrorf("reading %s: %s. Make the file readable.", makefile, err)
-		return
-	}
-	defer r.Close()
-	v, err := readKernelVersion(makefile, r)
+	v, err := readSourceKernelVersion(ctx, makefile)
 	if err != nil {
 		ctx.ModuleErrorf("%s %s: %s. Set %s to a Linux kernel source.", targetKernelSource, kernelDir, err, targetKernelSource)
 		return
@@ -140,6 +145,18 @@ func checkKernelVersion(ctx android.LoadHookContext, kernelDir string) {
 		ctx.ModuleErrorf("%s %s contains Linux %s, and kernels %s and newer are not supported, since their host programs need "+
 			"the host sysroot. Use a kernel source below %s.", targetKernelSource, kernelDir, v, hostSysrootFrom, hostSysrootFrom)
 	}
+}
+
+// readSourceKernelVersion reads the version of a kernel source from its Makefile in the source tree,
+// which Soong then reads again when it changes.
+func readSourceKernelVersion(ctx interface{ AddNinjaFileDeps(deps ...string) }, makefile string) (kernelVersion, error) {
+	ctx.AddNinjaFileDeps(makefile)
+	r, err := ctx.(sourceFileSystem).Fs().Open(makefile)
+	if err != nil {
+		return kernelVersion{}, fmt.Errorf("reading %s: %w", makefile, err)
+	}
+	defer r.Close()
+	return readKernelVersion(makefile, r)
 }
 
 // readKernelVersion reads the version of a kernel source from its Makefile: the values of the first

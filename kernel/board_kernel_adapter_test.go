@@ -111,6 +111,18 @@ func adapterMakeEntry(t *testing.T, result *android.TestResult) string {
 	return entry.String()
 }
 
+// TestBoardKernelKbuildDirs checks that a word of TARGET_KERNEL_EXT_MODULES that ends in :kbuild
+// becomes an entry of kbuild_dirs without the suffix, and every other word an entry of dirs.
+func TestBoardKernelKbuildDirs(t *testing.T) {
+	vars := pongBoard()
+	vars["TARGET_KERNEL_EXT_MODULES"] = "b/c:kbuild a"
+	result := prepareBoard(vars, withVendorDlkm, dtboSize, withDtbFlag).RunTestWithBp(t, adapterBp+globalHeaderModules)
+	want := []externalModuleTree{{Root: proptools.StringPtr("kernel/mods"), Dirs: []string{"a"}, Kbuild_dirs: []string{"b/c"}}}
+	if got := createdKernel(t, result).properties.External_modules; !reflect.DeepEqual(got, want) {
+		t.Errorf("external_modules:\n got %+v\nwant %+v", got, want)
+	}
+}
+
 // TestBoardKernelModules checks the modules created for a board like Pong and what they install:
 // the kernel_build module that BOARD_KERNEL_BUILD_MODULE is set to, which takes no source directory
 // from a link inside the kernel source, and the partition modules that read their lists from the
@@ -126,8 +138,7 @@ func TestBoardKernelModules(t *testing.T) {
 		Defconfig:        proptools.StringPtr("gki_defconfig"),
 		Config_fragments: []string{"one.config", "two.config"},
 	}
-	want.External_modules.Root = proptools.StringPtr("kernel/mods")
-	want.External_modules.Dirs = []string{"a", "b/c"}
+	want.External_modules = []externalModuleTree{{Root: proptools.StringPtr("kernel/mods"), Dirs: []string{"a", "b/c"}}}
 	want.Dt_images.Merge = proptools.StringPtr("qcom")
 	want.Dt_images.Dtbo_page_size = proptools.Int64Ptr(4096)
 	if got := createdKernel(t, result).properties; !reflect.DeepEqual(got, want) {
@@ -244,8 +255,8 @@ func TestBoardKernelPartitions(t *testing.T) {
 	if v := result.ModuleVariantsForTests("board_kernel_modules_vendor_ramdisk"); len(v) != 0 {
 		t.Errorf("a board without vendor ramdisk lists has a vendor ramdisk module: %v", v)
 	}
-	if got := createdKernel(t, result).properties.External_modules.Root; got != nil {
-		t.Errorf("external_modules.root without external modules: %q", *got)
+	if got := createdKernel(t, result).properties.External_modules; got != nil {
+		t.Errorf("external_modules without external modules: %+v", got)
 	}
 
 	// A load list without a word is no list.

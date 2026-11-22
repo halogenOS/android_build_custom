@@ -62,7 +62,7 @@ func hostToolsFixture(tools []string) android.FixturePreparer {
 }
 
 var kernelMockFS = android.MockFS{
-	"kernel/k/Makefile":                                  nil,
+	"kernel/k/Makefile":                                  []byte("VERSION = 6\nPATCHLEVEL = 12\n"),
 	"kernel/k/.scmversion":                               nil,
 	"kernel/k/drivers/a.c":                               nil,
 	"kernel/k/arch/arm64/configs/gki_defconfig":          nil,
@@ -72,6 +72,7 @@ var kernelMockFS = android.MockFS{
 	"device/d/kernel.config":                             nil,
 	"kernel/mods/a/Makefile":                             nil,
 	"kernel/mods/b/c/Makefile":                           nil,
+	"kernel/more/x/Kbuild":                               nil,
 	"prebuilts/tools-lineage/linux-x86/bin/perl":         nil,
 	"prebuilts/tools-lineage/common/perl-base/x":         nil,
 	"prebuilts/clang/host/linux-x86/clang-old/bin/clang": nil,
@@ -112,10 +113,12 @@ kernel_build {
     defconfig: "gki_defconfig",
     config_fragments: ["one.config", "two.config"],
     extra_config_fragments: ["device/d/kernel.config"],
-    external_modules: {
-        root: "kernel/mods",
-        dirs: ["a", "b/c"],
-    },
+    external_modules: [
+        {
+            root: "kernel/mods",
+            dirs: ["a", "b/c"],
+        },
+    ],
     module_renames: ["wlan.ko:qca.ko"],
     dt_images: {
         merge: "qcom",
@@ -277,7 +280,7 @@ func TestKbuildRule(t *testing.T) {
 		"CUR=(kernel/mods/a kernel/mods/b/c)", "external_modules.txt", "Module.symvers", "external_modules.txt.tmp",
 		"if ! grep -qx ", "external_modules is set, and the kernel configuration does not set CONFIG_MODULES=y",
 		`mk -C "$T"/kernel/mods/a M=../mods/a KERNEL_SRC="$K" O="$OBJ" OUT_DIR="$OBJ"`,
-		`KERNEL_UAPI_HEADERS_DIR="$OBJ" modules_install`, "M=../mods/b/c",
+		`OUT_DIR="$OBJ" KERNEL_UAPI_HEADERS_DIR="$OBJ" INSTALL_MOD_PATH="$STG" INSTALL_MOD_STRIP=1 modules_install`, "M=../mods/b/c",
 		`"$KOF" modules -staging "$STG" -out "$MOD"/modules_flat -renames-name module_renames -rename`, "wlan.ko:qca.ko", "zip/modules.zip", "zip/dtbs.zip",
 		`"$KIC" check -make "$MAKE" -objdir "$OBJ" -srctree "$K" -scan "$OBJ"`,
 		"-next-step 'Add the directory that contains these files to extra_source_dirs.'", `-allow "$T"/kernel/k -allow "$T"/kernel/dts -allow "$T"/kernel/mods`,
@@ -383,7 +386,7 @@ func TestModuleSteps(t *testing.T) {
 		"if ! grep -qx 'CONFIG_MODULES=y' \"$OBJ\"/.config; then", "die 1", "external_modules is set", "CONFIG_MODULES=y",
 		`mk -C "$T"/kernel/mods/a`, `mk -C "$T"/kernel/mods/b/c`)
 
-	noExternal := regexp.MustCompile(`(?s)\s*external_modules: \{.*?\},`).ReplaceAllString(pongLike, "")
+	noExternal := regexp.MustCompile(`(?s)\s*external_modules: \[\n.*?\n    \],`).ReplaceAllString(pongLike, "")
 	result = prepareKernel(allHostTools).RunTestWithBp(t, noExternal)
 	script = kbuildScriptOf(t, result, "k")
 	inOrder(t, "module steps without external modules", script,
@@ -391,6 +394,58 @@ func TestModuleSteps(t *testing.T) {
 	if strings.Contains(script, "CONFIG_MODULES") {
 		t.Errorf("a module without external modules names CONFIG_MODULES: %s", script)
 	}
+}
+
+// TestExternalModuleTrees checks that the build runs the module directories of several external
+// module trees in the order of the trees. The trees are source directories of the kernel. The
+// kernel's Makefile builds a directory of kbuild_dirs with the Module.symvers of the directories
+// built before it, in the form that the version of the kernel takes. The roots of two trees may
+// not overlap.
+func TestExternalModuleTrees(t *testing.T) {
+	more := `
+        {
+            root: "kernel/more",
+            kbuild_dirs: ["x"],
+        },
+    ],
+    module_renames`
+	bp := strings.Replace(pongLike, "\n    ],\n    module_renames", more, 1)
+	result := prepareKernel(allHostTools).RunTestWithBp(t, bp)
+	script := kbuildScriptOf(t, result, "k")
+	inOrder(t, "trees", script,
+		`echo kernel/mods && echo kernel/more && "$KIC" identity`,
+		"CUR=(kernel/mods/a kernel/mods/b/c kernel/more/x)",
+		"SYMVERS=()",
+		`mk -C "$T"/kernel/mods/a M=../mods/a KERNEL_SRC="$K" O="$OBJ" OUT_DIR="$OBJ" || die`,
+		`SYMVERS+=("$MOD"/kbuild/kernel/mods/a/Module.symvers)`,
+		`mk -C "$T"/kernel/mods/b/c M=../mods/b/c`, `SYMVERS+=("$MOD"/kbuild/kernel/mods/b/c/Module.symvers)`,
+		`mk -C "$K" M=../more/x O="$OBJ" VPATH="$K" "KBUILD_EXTRA_SYMBOLS=${SYMVERS[*]}" modules || die`,
+		`mk -C "$K" M=../more/x O="$OBJ" VPATH="$K" "KBUILD_EXTRA_SYMBOLS=${SYMVERS[*]}" INSTALL_MOD_PATH="$STG" INSTALL_MOD_STRIP=1 modules_install || die`,
+		`-allow "$T"/kernel/mods -allow "$T"/kernel/more`)
+
+	// From 6.13 on, MO= takes the object directory in place of VPATH.
+	result = prepareKernel(allHostTools, android.FixtureOverrideTextFile("kernel/k/Makefile", "VERSION = 6\nPATCHLEVEL = 13\n")).
+		RunTestWithBp(t, bp)
+	script = kbuildScriptOf(t, result, "k")
+	containsAll(t, "script for 6.13", script,
+		`mk -C "$K" M=../more/x O="$OBJ" MO="$MOD"/kbuild/kernel/more/x "KBUILD_EXTRA_SYMBOLS=${SYMVERS[*]}" modules || die`)
+	if strings.Contains(script, "VPATH") {
+		t.Errorf("the script for 6.13 sets VPATH")
+	}
+
+	for _, root := range []string{"kernel/mods/a", "kernel/mods"} {
+		prepareKernel(allHostTools).
+			ExtendWithErrorHandler(android.FixtureExpectsAtLeastOneErrorMatchingPattern(regexp.QuoteMeta(
+				`external_modules.root: "`+root+`" overlaps "kernel/mods", the external_modules.root of an earlier entry`))).
+			RunTestWithBp(t, strings.Replace(bp, `root: "kernel/more",`, `root: "`+root+`",`, 1))
+	}
+	prepareKernel(allHostTools).
+		ExtendWithErrorHandler(android.FixtureExpectsAtLeastOneErrorMatchingPattern(regexp.QuoteMeta(
+			`external_modules.kbuild_dirs: "x" is also listed in external_modules.dirs`))).
+		RunTestWithBp(t, strings.Replace(bp, `kbuild_dirs: ["x"],`, `dirs: ["x"], kbuild_dirs: ["x"],`, 1))
+	prepareKernel(allHostTools, namedAs(":k")).
+		ExtendWithErrorHandler(android.FixtureExpectsAtLeastOneErrorMatchingPattern(regexp.QuoteMeta("external_modules.kbuild_dirs: kernel/more/y does not exist"))).
+		RunTestWithBp(t, strings.Replace(bp, `kbuild_dirs: ["x"],`, `kbuild_dirs: ["y"],`, 1))
 }
 
 // TestModuleRefs checks the one condition for the two forms of a module reference and the
@@ -449,10 +504,10 @@ func TestExternalModuleRemoval(t *testing.T) {
 		t.Fatalf("no bash: %v", err)
 	}
 	type setup struct {
-		kernelDir, root string
-		dirs            []string
-		oldList         *string
-		existing        []string
+		kernelDir string
+		trees     []externalModuleTree
+		oldList   *string
+		existing  []string
 	}
 	run := func(t *testing.T, s setup) string {
 		t.Helper()
@@ -473,7 +528,7 @@ func TestExternalModuleRemoval(t *testing.T) {
 		script := `MOD="$1"
 die() { exit "$1"; }
 stage() { mv -f "$1" "$2"; }
-` + externalRemovalScript(s.kernelDir, s.root, s.dirs)
+` + externalRemovalScript(s.kernelDir, s.trees)
 		out, err := exec.Command(bash, "-c", script, "bash", mod).CombinedOutput()
 		if err != nil {
 			t.Fatalf("script failed: %v\n%s", err, out)
@@ -489,10 +544,13 @@ stage() { mv -f "$1" "$2"; }
 		return &s
 	}
 	all := []string{"k", "m/a", "m/b", "m/b/c", "m/d", "m/e/f", "other/x"}
+	tree := func(root string, dirs ...string) externalModuleTree {
+		return externalModuleTree{Root: proptools.StringPtr(root), Dirs: dirs}
+	}
 
 	// A dropped entry's directory is deleted, one around or inside a current entry keeps all
 	// but its Module.symvers, and one at or around the kernel's object directory is untouched.
-	mod := run(t, setup{kernelDir: "k", root: "m", dirs: []string{"a", "b/c", "e/f/g"},
+	mod := run(t, setup{kernelDir: "k", trees: []externalModuleTree{tree("m", "a", "b/c", "e/f/g")},
 		oldList: list("m/a", "m/d", "m/b", "m/e/f", "k"), existing: all})
 	if !exists(mod, "m/a/Module.symvers") {
 		t.Errorf("a current entry lost its Module.symvers")
@@ -515,7 +573,7 @@ stage() { mv -f "$1" "$2"; }
 	}
 
 	// Without the list nothing is deleted.
-	mod = run(t, setup{kernelDir: "k", root: "m", dirs: []string{"a"}, existing: all})
+	mod = run(t, setup{kernelDir: "k", trees: []externalModuleTree{tree("m", "a")}, existing: all})
 	for _, d := range all {
 		if !exists(mod, d+"/Module.symvers") {
 			t.Errorf("without the list %s was deleted", d)
@@ -523,7 +581,7 @@ stage() { mv -f "$1" "$2"; }
 	}
 
 	// After a change of root every old line is dropped, and after external_modules is removed too.
-	mod = run(t, setup{kernelDir: "k", root: "other", dirs: []string{"x"}, oldList: list("m/a", "m/d"), existing: all})
+	mod = run(t, setup{kernelDir: "k", trees: []externalModuleTree{tree("other", "x")}, oldList: list("m/a", "m/d"), existing: all})
 	if exists(mod, "m/a") || exists(mod, "m/d") || !exists(mod, "other/x/Module.symvers") {
 		t.Errorf("after a change of root the old entries stayed")
 	}
@@ -706,7 +764,7 @@ func TestPropertyErrors(t *testing.T) {
 		{`extra_source_dirs: ["kernel/dts"],`, `extra_source_dirs: ["kernel/dts", "kernel/dts"],`, `extra_source_dirs: "kernel/dts" is listed twice`},
 		{`root: "kernel/mods",`, `root: "kernel/k/mods",`, `external_modules.root: "kernel/k/mods" is, contains or lies inside kernel_dir`},
 		{`root: "kernel/mods",`, ``, `external_modules.root: is required`},
-		{`dirs: ["a", "b/c"],`, `dirs: [],`, `external_modules.dirs: must not be empty`},
+		{`dirs: ["a", "b/c"],`, `dirs: [],`, `external_modules.dirs: and external_modules.kbuild_dirs are both empty`},
 		{`dirs: ["a", "b/c"],`, `dirs: ["a", "a"],`, `external_modules.dirs: "a" is listed twice`},
 		{`dirs: ["a", "b/c"],`, `dirs: ["a", "../b"],`, `external_modules.dirs: "../b" is not a clean relative path`},
 		{`["wlan.ko:qca.ko"]`, `["wlan:qca.ko"]`, `module_renames: "wlan:qca.ko" is not <name>.ko:<name>.ko`},

@@ -24,6 +24,7 @@ var (
 	propExternalModules      = kernelProperty{"external_modules"}
 	propExternalModulesRoot  = kernelProperty{"external_modules.root"}
 	propExternalModulesDirs  = kernelProperty{"external_modules.dirs"}
+	propExternalKbuildDirs   = kernelProperty{"external_modules.kbuild_dirs"}
 	propModuleRenames        = kernelProperty{"module_renames"}
 	propDtImages             = kernelProperty{"dt_images"}
 	propDtImagesMerge        = kernelProperty{"dt_images.merge"}

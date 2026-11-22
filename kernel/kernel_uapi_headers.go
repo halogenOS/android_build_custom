@@ -180,7 +180,7 @@ func (h *kernelUapiHeaders) GenerateAndroidBuildActions(ctx android.ModuleContex
 // directory, checks where they come from, cleans the two signal headers for bionic and copies the
 // result into the export directory, touching the stamp only when a header changed.
 func (h *kernelUapiHeaders) buildHeaderRule(ctx android.ModuleContext, modOut string, info *KernelSourcesInfo) {
-	dirs := kernelSourceDirs(info.KernelDir, info.ExtraSourceDirs, info.ExternalModulesRoot)
+	dirs := kernelSourceDirs(info.KernelDir, info.ExtraSourceDirs, info.ExternalModulesRoots)
 	entries := sourceDirEntries(ctx, dirs)
 	var allow []string
 	for _, d := range dirs {

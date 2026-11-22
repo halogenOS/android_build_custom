@@ -38,8 +38,19 @@ func (r KernelSourcesInfo) Encode(ctx gobtools.EncContext, buf *bytes.Buffer) er
 		}
 	}
 
-	if err = gobtools.EncodeString(buf, r.ExternalModulesRoot); err != nil {
-		return err
+	if r.ExternalModulesRoots == nil {
+		if err = gobtools.EncodeInt(buf, -1); err != nil {
+			return err
+		}
+	} else {
+		if err = gobtools.EncodeInt(buf, len(r.ExternalModulesRoots)); err != nil {
+			return err
+		}
+		for val2 := 0; val2 < len(r.ExternalModulesRoots); val2++ {
+			if err = gobtools.EncodeString(buf, r.ExternalModulesRoots[val2]); err != nil {
+				return err
+			}
+		}
 	}
 
 	if err = gobtools.EncodeString(buf, r.KernelArch); err != nil {
@@ -71,8 +82,12 @@ func (r KernelSourcesInfo) CustomHash(hasher *proptools.Hasher) error {
 		hasher.WriteString(":.string")
 		hasher.WriteString(r.ExtraSourceDirs[val1])
 	}
-	hasher.WriteString(":.string")
-	hasher.WriteString(r.ExternalModulesRoot)
+	hasher.WriteString(":.[]string")
+	hasher.WriteInt(len(r.ExternalModulesRoots))
+	for val2 := 0; val2 < len(r.ExternalModulesRoots); val2++ {
+		hasher.WriteString(":.string")
+		hasher.WriteString(r.ExternalModulesRoots[val2])
+	}
 	hasher.WriteString(":.string")
 	hasher.WriteString(r.KernelArch)
 	hasher.WriteString(":.string")
@@ -107,9 +122,19 @@ func (r *KernelSourcesInfo) Decode(ctx gobtools.EncContext, buf *bytes.Reader) e
 		}
 	}
 
-	err = gobtools.DecodeString(buf, &r.ExternalModulesRoot)
+	var val7 int
+	err = gobtools.DecodeInt(buf, &val7)
 	if err != nil {
 		return err
+	}
+	if val7 != -1 {
+		r.ExternalModulesRoots = make([]string, val7)
+		for val8 := 0; val8 < int(val7); val8++ {
+			err = gobtools.DecodeString(buf, &r.ExternalModulesRoots[val8])
+			if err != nil {
+				return err
+			}
+		}
 	}
 
 	err = gobtools.DecodeString(buf, &r.KernelArch)

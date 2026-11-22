@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -77,10 +78,10 @@ var qcomDtTools = []string{"fdtget", "fdtoverlay", "fdtoverlaymerge", "fdtput", 
 // it exports the headers of, so that the settings of a kernel exist in one place only.
 // @auto-generate: gob
 type KernelSourcesInfo struct {
-	KernelDir           string
-	ExtraSourceDirs     []string
-	ExternalModulesRoot string
-	KernelArch          string
+	KernelDir            string
+	ExtraSourceDirs      []string
+	ExternalModulesRoots []string
+	KernelArch           string
 	// ClangDir is the clang directory the kernel is built with, relative to the tree top.
 	ClangDir string
 	// AddSourceDirStep is the next step for files outside the source directories that the header
@@ -98,13 +99,13 @@ var KernelSourcesInfoProvider = blueprint.NewProvider[KernelSourcesInfo]()
 func setKernelSourcesInfo(ctx android.ModuleContext, k *kernelBuild, missingPathsMessage string) {
 	p := &k.properties
 	android.SetProvider(ctx, KernelSourcesInfoProvider, KernelSourcesInfo{
-		KernelDir:           proptools.String(p.Kernel_dir),
-		ExtraSourceDirs:     p.Extra_source_dirs,
-		ExternalModulesRoot: k.externalModulesRoot(),
-		KernelArch:          proptools.String(p.Kernel_arch),
-		ClangDir:            k.clangDir(ctx),
-		AddSourceDirStep:    k.addSourceDirStep(),
-		MissingPaths:        missingPathsMessage,
+		KernelDir:            proptools.String(p.Kernel_dir),
+		ExtraSourceDirs:      p.Extra_source_dirs,
+		ExternalModulesRoots: k.externalModulesRoots(),
+		KernelArch:           proptools.String(p.Kernel_arch),
+		ClangDir:             k.clangDir(ctx),
+		AddSourceDirStep:     k.addSourceDirStep(),
+		MissingPaths:         missingPathsMessage,
 	})
 }
 
@@ -137,13 +138,8 @@ type kernelBuildProperties struct {
 	// Defaults to the platform's clang directory.
 	Clang_dir *string
 
-	External_modules struct {
-		// The external module tree, relative to the top of the source tree.
-		Root *string
-
-		// Module directories below root, built in this order.
-		Dirs []string
-	}
+	// The external module trees, which the kernel build compiles in this order.
+	External_modules []externalModuleTree
 
 	// Renames of kernel modules by exact base name, each `from.ko:to.ko`.
 	Module_renames []string
@@ -156,6 +152,48 @@ type kernelBuildProperties struct {
 		// The page size passed to mkdtboimg.
 		Dtbo_page_size *int64
 	}
+}
+
+// externalModuleTree is an external module tree and the module directories built from it.
+type externalModuleTree struct {
+	// The external module tree, relative to the top of the source tree.
+	Root *string
+
+	// Module directories below root that contain a Makefile that runs the kernel build. The kernel
+	// build compiles them in this order.
+	Dirs []string
+
+	// Module directories below root that contain Kbuild files and do not contain a Makefile that
+	// runs the kernel build. The kernel's Makefile builds them in this order, after dirs.
+	Kbuild_dirs []string
+}
+
+// moduleDir is a module directory of an external module tree.
+type moduleDir struct {
+	// path is the directory relative to the top of the source tree.
+	path string
+	// kbuildOnly reports a directory of kbuild_dirs, which the kernel's Makefile builds.
+	kbuildOnly bool
+}
+
+// property is the property that lists the directory.
+func (d moduleDir) property() kernelProperty {
+	if d.kbuildOnly {
+		return propExternalKbuildDirs
+	}
+	return propExternalModulesDirs
+}
+
+// moduleDirs are the module directories of the tree in build order: dirs, then kbuild_dirs.
+func (t externalModuleTree) moduleDirs() []moduleDir {
+	var dirs []moduleDir
+	for _, d := range t.Dirs {
+		dirs = append(dirs, moduleDir{path: path.Join(t.root(), d)})
+	}
+	for _, d := range t.Kbuild_dirs {
+		dirs = append(dirs, moduleDir{path: path.Join(t.root(), d), kbuildOnly: true})
+	}
+	return dirs
 }
 
 type kernelBuild struct {
@@ -208,13 +246,16 @@ const kbuildHostLibraries = "kbuild_host_libraries"
 
 var hostLibrariesTag = dependencyTag{name: kbuildHostLibraries}
 
-func (k *kernelBuild) externalModulesSet() bool {
-	return k.properties.External_modules.Root != nil || k.properties.External_modules.Dirs != nil
-}
+// root is the root of the tree, relative to the top of the source tree.
+func (t externalModuleTree) root() string { return proptools.String(t.Root) }
 
-// externalModulesRoot is external_modules.root, empty when external_modules is not set.
-func (k *kernelBuild) externalModulesRoot() string {
-	return proptools.String(k.properties.External_modules.Root)
+// externalModulesRoots are the roots of the entries of external_modules, in their order.
+func (k *kernelBuild) externalModulesRoots() []string {
+	var roots []string
+	for _, tree := range k.properties.External_modules {
+		roots = append(roots, tree.root())
+	}
+	return roots
 }
 
 // dtImagesSet reports whether dt_images is set, which is when it names merge or dtbo_page_size.
@@ -284,6 +325,16 @@ func isSingleComponent(p string) bool {
 // compared by whole path components.
 func overlaps(a, b string) bool {
 	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+// overlappingDir returns the first of dirs that is a clean relative path and is p, contains p or
+// lies inside p.
+func overlappingDir(dirs []string, p string) (string, bool) {
+	i := slices.IndexFunc(dirs, func(d string) bool { return isCleanRelative(d) && overlaps(p, d) })
+	if i < 0 {
+		return "", false
+	}
+	return dirs[i], true
 }
 
 // The kernel's names of the architectures of the devices Soong builds for.
@@ -359,30 +410,43 @@ func (k *kernelBuild) checkProperties(ctx android.ModuleContext) {
 			"Set %s to a clang directory below %s, or remove it to use the platform clang.", *d, clangRoot, k.name(propClangDir), clangRoot)
 	}
 
-	root := k.externalModulesRoot()
-	if k.externalModulesSet() {
-		setRoot := fmt.Sprintf("Set %s to the external module tree, relative to the top of the source tree.", k.name(propExternalModulesRoot))
-		if p.External_modules.Root == nil {
+	roots := k.externalModulesRoots()
+	setRoot := fmt.Sprintf("Set %s to the external module tree, relative to the top of the source tree.", k.name(propExternalModulesRoot))
+	for i, tree := range p.External_modules {
+		root := roots[i]
+		switch {
+		case tree.Root == nil:
 			k.errorf(ctx, propExternalModulesRoot, "is required when %s is set. %s", k.name(propExternalModules), setRoot)
-		} else if !isCleanRelative(root) {
+		case !isCleanRelative(root):
 			k.errorf(ctx, propExternalModulesRoot, "%q is not a clean relative path. %s", root, setRoot)
-		} else if isCleanRelative(kernelDir) && overlaps(root, kernelDir) {
+		case isCleanRelative(kernelDir) && overlaps(root, kernelDir):
 			k.errorf(ctx, propExternalModulesRoot, "%q is, contains or lies inside %s %q. Set %s to a directory outside %s.",
 				root, k.name(propKernelDir), kernelDir, k.name(propExternalModulesRoot), k.name(propKernelDir))
+		default:
+			if earlier, ok := overlappingDir(roots[:i], root); ok {
+				k.errorf(ctx, propExternalModulesRoot, "%q overlaps %q, the %s of an earlier entry of %s. "+
+					"Move the module directories of both into one entry.", root, earlier, k.name(propExternalModulesRoot), k.name(propExternalModules))
+			}
 		}
-		if len(p.External_modules.Dirs) == 0 {
-			k.errorf(ctx, propExternalModulesDirs, "must not be empty when %s is set. List the module directories in %s, or remove %s.",
-				k.name(propExternalModules), k.name(propExternalModulesDirs), k.name(propExternalModules))
+		if len(tree.Dirs) == 0 && len(tree.Kbuild_dirs) == 0 {
+			k.errorf(ctx, propExternalModulesDirs, "and %s are both empty. List the module directories in one of them, or remove %s.",
+				k.name(propExternalKbuildDirs), k.name(propExternalModules))
 		}
-		k.checkPathList(ctx, propExternalModulesDirs, p.External_modules.Dirs, nil)
+		k.checkPathList(ctx, propExternalModulesDirs, tree.Dirs, nil)
+		k.checkPathList(ctx, propExternalKbuildDirs, tree.Kbuild_dirs, func(_ int, d string) {
+			if slices.Contains(tree.Dirs, d) {
+				k.errorf(ctx, propExternalKbuildDirs, "%q is also listed in %s. Remove it from one of the two.", d, k.name(propExternalModulesDirs))
+			}
+		})
 	}
 
 	k.checkPathList(ctx, propExtraSourceDirs, p.Extra_source_dirs, func(i int, e string) {
+		root, inRoot := overlappingDir(roots, e)
 		switch {
 		case isCleanRelative(kernelDir) && overlaps(e, kernelDir):
 			k.errorf(ctx, propExtraSourceDirs, "%q is, contains or lies inside %s %q. %s",
 				e, k.name(propKernelDir), kernelDir, k.removeSourceDirStep())
-		case isCleanRelative(root) && overlaps(e, root):
+		case inRoot:
 			k.errorf(ctx, propExtraSourceDirs, "%q is, contains or lies inside %s %q. %s",
 				e, k.name(propExternalModulesRoot), root, k.removeSourceDirStep())
 		default:
@@ -472,13 +536,12 @@ func (k *kernelBuild) missingPaths(ctx android.ModuleContext) []string {
 	for _, e := range p.Extra_source_dirs {
 		exists(propExtraSourceDirs, e, fmt.Sprintf("Sync the repository to that path, or correct %s.", k.name(propExtraSourceDirs)))
 	}
-	if k.externalModulesSet() {
-		root := k.externalModulesRoot()
+	for _, tree := range p.External_modules {
+		root := tree.root()
 		if exists(propExternalModulesRoot, root,
 			fmt.Sprintf("Sync the module repository to that path, or correct %s.", k.name(propExternalModulesRoot))) {
-			for _, d := range p.External_modules.Dirs {
-				exists(propExternalModulesDirs, path.Join(root, d),
-					fmt.Sprintf("Sync the module repository, or correct %s.", k.name(propExternalModulesDirs)))
+			for _, d := range tree.moduleDirs() {
+				exists(d.property(), d.path, fmt.Sprintf("Sync the module repository, or correct %s.", k.name(d.property())))
 			}
 		}
 	}

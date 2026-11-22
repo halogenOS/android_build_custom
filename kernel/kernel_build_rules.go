@@ -35,14 +35,10 @@ const (
 	hostLinkLibraries = "-ldl -lpthread -lm -lrt"
 )
 
-// kernelSourceDirs lists the source directories of a kernel: kernel_dir, extra_source_dirs and,
-// when set, external_modules.root.
-func kernelSourceDirs(kernelDir string, extraSourceDirs []string, externalModulesRoot string) []string {
-	dirs := append([]string{kernelDir}, extraSourceDirs...)
-	if externalModulesRoot != "" {
-		dirs = append(dirs, externalModulesRoot)
-	}
-	return dirs
+// kernelSourceDirs lists the source directories of a kernel: kernel_dir, extra_source_dirs and the
+// root of each entry of external_modules.
+func kernelSourceDirs(kernelDir string, extraSourceDirs, externalModulesRoots []string) []string {
+	return slices.Concat([]string{kernelDir}, extraSourceDirs, externalModulesRoots)
 }
 
 // sourceDirEntries lists the top-level entries of the source directories, directory after
@@ -159,8 +155,7 @@ func (k *kernelBuild) buildRules(ctx android.ModuleContext, outs kernelOutputs) 
 	clangDir := k.clangDir(ctx)
 	gitState := android.PathForModuleOut(ctx, "git_state.txt")
 
-	root := k.externalModulesRoot()
-	sourceDirs := kernelSourceDirs(kernelDir, p.Extra_source_dirs, root)
+	sourceDirs := kernelSourceDirs(kernelDir, p.Extra_source_dirs, k.externalModulesRoots())
 	sourceEntries := sourceDirEntries(ctx, sourceDirs)
 
 	k.buildGitStateRule(ctx, modOut, clangDir, kernelDir, gitState)
@@ -177,6 +172,15 @@ func (k *kernelBuild) buildRules(ctx android.ModuleContext, outs kernelOutputs) 
 		ctx.ModuleErrorf("no output of the host shared libcrypto. Sync external/boringssl, which defines libcrypto.")
 		return
 	}
+	var version kernelVersion
+	if slices.ContainsFunc(p.External_modules, func(t externalModuleTree) bool { return len(t.Kbuild_dirs) > 0 }) {
+		v, err := readSourceKernelVersion(ctx, path.Join(kernelDir, "Makefile"))
+		if err != nil {
+			k.errorf(ctx, propKernelDir, "%s: %s. Set %s to a Linux kernel source.", kernelDir, err, k.name(propKernelDir))
+			return
+		}
+		version = v
+	}
 	hostLibs := readHostLibraries(ctx)
 	if len(hostLibs.archives) == 0 {
 		ctx.ModuleErrorf("Soong does not build an archive of %s. Sync external/elfutils, which defines the libraries that %s links.",
@@ -188,7 +192,6 @@ func (k *kernelBuild) buildRules(ctx android.ModuleContext, outs kernelOutputs) 
 		props:         p,
 		names:         k.names,
 		addSourceDir:  k.addSourceDirStep(),
-		externalRoot:  root,
 		sourceDirs:    sourceDirs,
 		sourceEntries: sourceEntries,
 		clangDir:      clangDir,
@@ -198,6 +201,7 @@ func (k *kernelBuild) buildRules(ctx android.ModuleContext, outs kernelOutputs) 
 		libraries:     libraries.Strings(),
 		libcrypto:     libcrypto.String(),
 		hostLibs:      hostLibs,
+		version:       version,
 		inputCheck:    ctx.Config().HostToolPath(ctx, "kbuild_input_check").String(),
 		outputFiles:   ctx.Config().HostToolPath(ctx, "kernel_output_files").String(),
 		soongZip:      ctx.Config().HostToolPath(ctx, "soong_zip").String(),
@@ -362,8 +366,6 @@ type kbuildScript struct {
 	// the next step for reads outside the source directories.
 	names        settingNames
 	addSourceDir string
-	// externalRoot is external_modules.root, empty when external_modules is not set.
-	externalRoot string
 	// sourceDirs are the kernel's source directories and sourceEntries their top-level entries.
 	sourceDirs, sourceEntries   []string
 	clangDir                    string
@@ -372,6 +374,9 @@ type kbuildScript struct {
 	libraries []string
 	// hostLibs are the libraries that the host programs of the kernel build link.
 	hostLibs hostLibraries
+	// version is the version of the kernel source, which only the build of kbuild_dirs reads and
+	// which is read only for a module that sets them.
+	version kernelVersion
 	// inputCheck, outputFiles and soongZip are the Go host tools kbuild_input_check,
 	// kernel_output_files and soong_zip.
 	inputCheck, outputFiles, soongZip string
@@ -398,7 +403,7 @@ func (s *kbuildScript) configFragments() []string { return s.props.Config_fragme
 
 func (s *kbuildScript) extraConfigFragments() []string { return s.props.Extra_config_fragments }
 
-func (s *kbuildScript) externalDirs() []string { return s.props.External_modules.Dirs }
+func (s *kbuildScript) externalModules() []externalModuleTree { return s.props.External_modules }
 
 func (s *kbuildScript) moduleRenames() []string { return s.props.Module_renames }
 
@@ -513,7 +518,9 @@ export KBUILD_BUILD_TIMESTAMP="$timestamp"
 	for _, e := range s.extraSourceDirs() {
 		b.WriteString(" && echo " + shq(e))
 	}
-	b.WriteString(" && echo " + shq(s.externalRoot))
+	for _, tree := range s.externalModules() {
+		b.WriteString(" && echo " + shq(tree.root()))
+	}
 	w(" && \"$KIC\" identity -cache \"$MOD\"/toolchain.hashes -link-targets \"$T\"/%s \"$CLANG\" \"$MAKE\" \"$LZ4\" \"${HOSTLIBS[@]}\""+
 		" \"$T\"/%s/flex \"$T\"/%s/bison \"$T\"/%s/m4 \"$T\"/%s \"$T\"/%s \"$T\"/%s \"$SYSROOT\"; } > \"$TMPDIR\"/toolchain.id || die $?\n",
 		buildToolsPath, buildToolsBin, buildToolsBin, buildToolsBin, perlPath, bisonData, perlBase)
@@ -594,7 +601,8 @@ func (s *kbuildScript) buildSteps() string {
 	// CONFIG_<name>=m), or for external modules, whose build needs the in-tree modules installed
 	// whenever the kernel enables modules.
 	inTreeModules := "grep -q '^CONFIG_[A-Za-z0-9_]*=m$' \"$OBJ\"/.config"
-	if s.externalRoot != "" {
+	trees := s.externalModules()
+	if len(trees) > 0 {
 		inTreeModules += " || grep -qx 'CONFIG_MODULES=y' \"$OBJ\"/.config"
 	}
 	w(`{ rm -rf "$STG" && mkdir -p "$STG"; } || die $?
@@ -607,22 +615,57 @@ fi
 `, inTreeModules, goals, goals)
 	// The removal of the object directories of external module entries that the last list named
 	// and the current one does not, then the current list, before any external module is built.
-	dirs := s.externalDirs()
-	b.WriteString(externalRemovalScript(s.kernelDir(), s.externalRoot, dirs))
-	if s.externalRoot != "" {
+	b.WriteString(externalRemovalScript(s.kernelDir(), trees))
+	if len(trees) > 0 {
 		b.WriteString(`if ! grep -qx 'CONFIG_MODULES=y' "$OBJ"/.config; then
   die 1 "` + s.names.of(propExternalModules) + ` is set, and the kernel configuration does not set CONFIG_MODULES=y, so no external module can be built. ` +
 			`Set CONFIG_MODULES=y in a fragment of ` + s.names.of(propConfigFragments) + `, or remove ` + s.names.of(propExternalModules) + `."
 fi
 `)
-		rel := relTo(s.kernelDir(), s.externalRoot)
-		for _, d := range dirs {
-			ext := []string{"-C", treeWord(path.Join(s.externalRoot, d)), "M=" + shq(path.Join(rel, d)), `KERNEL_SRC="$K"`, `O="$OBJ"`, `OUT_DIR="$OBJ"`}
-			w("mk %s || die $?\n", words(ext...))
-			w("mk %s INSTALL_MOD_PATH=\"$STG\" INSTALL_MOD_STRIP=1 KERNEL_UAPI_HEADERS_DIR=\"$OBJ\" modules_install || die $?\n", words(ext...))
+		// SYMVERS lists the Module.symvers of the directories built so far.
+		b.WriteString("SYMVERS=()\n")
+		for _, tree := range trees {
+			for _, d := range tree.moduleDirs() {
+				build, install := d.makeArgs(s.kernelDir(), s.version)
+				w("mk %s || die $?\n", words(build...))
+				w("mk %s INSTALL_MOD_PATH=\"$STG\" INSTALL_MOD_STRIP=1 modules_install || die $?\n", words(install...))
+				w("SYMVERS+=(%s/Module.symvers)\n", d.objDir())
+			}
 		}
 	}
 	return b.String()
+}
+
+// externalModuleOutputFrom is the first kernel version whose kbuild takes the object directory of
+// external modules as MO= (Documentation/kbuild/modules.rst of Linux 6.13, option MO=).
+var externalModuleOutputFrom = kernelVersion{6, 13}
+
+// objDir is the bash word of the object directory of the module directory, where its build writes
+// Module.symvers.
+func (d moduleDir) objDir() string { return `"$MOD"/kbuild/` + shq(d.path) }
+
+// makeArgs gives the arguments of the two make runs for the module directory, the build and the
+// install, without the arguments that every install takes. version is the version of the kernel in
+// kernelDir, which decides how the kernel's Makefile builds a directory of kbuild_dirs.
+func (d moduleDir) makeArgs(kernelDir string, version kernelVersion) (build, install []string) {
+	m := "M=" + shq(relTo(kernelDir, d.path))
+	if !d.kbuildOnly {
+		args := []string{"-C", treeWord(d.path), m, `KERNEL_SRC="$K"`, `O="$OBJ"`, `OUT_DIR="$OBJ"`}
+		return args, append(slices.Clone(args), `KERNEL_UAPI_HEADERS_DIR="$OBJ"`)
+	}
+	// From 6.12, kbuild does not set VPATH for external modules, and it looks for their sources at
+	// M below the object tree. Setting VPATH to the kernel source, as older kernels did, makes
+	// kbuild find them at M below the kernel source, where M is the path of the directory relative
+	// to the kernel source. From 6.13 on, MO= takes the object directory, and kbuild finds the
+	// sources at M.
+	output := `VPATH="$K"`
+	if version.atLeast(externalModuleOutputFrom) {
+		output = "MO=" + d.objDir()
+	}
+	// A directory without a Makefile of its own cannot name the symbols of earlier directories
+	// itself.
+	args := []string{"-C", `"$K"`, m, `O="$OBJ"`, output, `"KBUILD_EXTRA_SYMBOLS=${SYMVERS[*]}"`}
+	return append(slices.Clone(args), "modules"), args
 }
 
 // modulesAndOutputs writes the collection of the modules and the device tree files, the check of
@@ -693,10 +736,12 @@ func (s *kbuildScript) depfileEntries() []string {
 // <module out>/kbuild is deleted, or only its Module.symvers when a current directory lies inside it
 // or contains it, and nothing when it is, contains or lies inside the kernel's object directory.
 // Then the current list is staged, before any external module is built.
-func externalRemovalScript(kernelDir, root string, dirs []string) string {
+func externalRemovalScript(kernelDir string, trees []externalModuleTree) string {
 	var current []string
-	for _, d := range dirs {
-		current = append(current, shq(path.Join(root, d)))
+	for _, tree := range trees {
+		for _, d := range tree.moduleDirs() {
+			current = append(current, shq(d.path))
+		}
 	}
 	return "CUR=(" + strings.Join(current, " ") + ")\n" +
 		"KDIR=" + shq(kernelDir) + "\n" +

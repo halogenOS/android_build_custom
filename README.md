@@ -21,8 +21,14 @@ Android.bp. Its properties:
 * `clang_dir`: the clang directory, relative to the top of the source tree and below
   prebuilts/clang, such as `prebuilts/clang/host/linux-x86/clang-r547379`; without it the
   platform's clang
-* `external_modules`: `root`, the external module tree, and `dirs`, the module directories below
-  it, built in this order
+* `external_modules`: a list of external module trees. Each entry has `root`, the tree, `dirs`,
+  the module directories below it that contain a Makefile that runs the kernel build, and
+  `kbuild_dirs`, the module directories that contain Kbuild files and do not contain such a
+  Makefile. The kernel's Makefile builds a directory of `kbuild_dirs`, with the `Module.symvers` of
+  every directory built before it. The build runs the trees in list order, and in each tree the
+  directories of `dirs` and then those of `kbuild_dirs`, each in list order.
+  `TARGET_KERNEL_EXT_MODULES` marks a directory of `kbuild_dirs` with the suffix `:kbuild`, such as
+  `drivers:kbuild`
 * `module_renames`: renames of kernel modules by exact base name, each `from.ko:to.ko`
 * `dt_images`: `merge`, `qcom` to merge the techpack overlays of a Qualcomm kernel or `none`, and
   `dtbo_page_size`, the page size of dtbo.img; with it the module also builds dtb.img and dtbo.img
@@ -83,28 +89,30 @@ kernel_build {
         "astatine.config",
     ],
     licenses: ["linux_kernel_license"],
-    external_modules: {
-        root: "kernel/nothing/sm8475-modules",
-        dirs: [
-            "qcom/opensource/mmrm-driver",
-            "qcom/opensource/audio-kernel",
-            "qcom/opensource/camera-kernel",
-            "qcom/opensource/cvp-kernel",
-            "qcom/opensource/dataipa/drivers/platform/msm",
-            "qcom/opensource/datarmnet/core",
-            "qcom/opensource/datarmnet-ext/aps",
-            "qcom/opensource/datarmnet-ext/offload",
-            "qcom/opensource/datarmnet-ext/shs",
-            "qcom/opensource/datarmnet-ext/perf",
-            "qcom/opensource/datarmnet-ext/perf_tether",
-            "qcom/opensource/datarmnet-ext/sch",
-            "qcom/opensource/datarmnet-ext/wlan",
-            "qcom/opensource/display-drivers/msm",
-            "qcom/opensource/eva-kernel",
-            "qcom/opensource/video-driver",
-            "qcom/opensource/wlan/qcacld-3.0/.qca6490",
-        ],
-    },
+    external_modules: [
+        {
+            root: "kernel/nothing/sm8475-modules",
+            dirs: [
+                "qcom/opensource/mmrm-driver",
+                "qcom/opensource/audio-kernel",
+                "qcom/opensource/camera-kernel",
+                "qcom/opensource/cvp-kernel",
+                "qcom/opensource/dataipa/drivers/platform/msm",
+                "qcom/opensource/datarmnet/core",
+                "qcom/opensource/datarmnet-ext/aps",
+                "qcom/opensource/datarmnet-ext/offload",
+                "qcom/opensource/datarmnet-ext/shs",
+                "qcom/opensource/datarmnet-ext/perf",
+                "qcom/opensource/datarmnet-ext/perf_tether",
+                "qcom/opensource/datarmnet-ext/sch",
+                "qcom/opensource/datarmnet-ext/wlan",
+                "qcom/opensource/display-drivers/msm",
+                "qcom/opensource/eva-kernel",
+                "qcom/opensource/video-driver",
+                "qcom/opensource/wlan/qcacld-3.0/.qca6490",
+            ],
+        },
+    ],
     dt_images: {
         merge: "qcom",
         dtbo_page_size: 4096,
@@ -174,7 +182,7 @@ is the date of its last commit, and the build falls back to no other date, so a 
 copied without its git directory, or a checkout without a commit, fails the build.
 
 The kernel is built again when any file below `kernel_dir`, `extra_source_dirs` or
-`external_modules.root` changes, whether git tracks it or not: an editor's swap file written there
+a root of `external_modules` changes, whether git tracks it or not: an editor's swap file written there
 makes the next build run the kernel's rules again, and one written while they run fails that build.
 
 ## The userfaultfd garbage collector
