@@ -194,14 +194,14 @@ func (h *kernelUapiHeaders) buildHeaderRule(ctx android.ModuleContext, modOut st
 	w("K=%s\n", treeWord(info.KernelDir))
 	w("STAMP=%s\n", treeWord(h.stamp.String()))
 	w("MAKE=\"$T\"/%s/make\n", buildToolsBin)
-	w("SYSROOT=\"$T\"/%s\n", glibcSysroot)
+	w("SYSROOT=\"$T\"/%s\n", muslSysroot)
 	// 1. An empty staging directory.
 	b.WriteString(`{ rm -rf "$MOD"/staging && mkdir -p "$MOD"/staging; } || exit $?
 `)
 	w("J=$(%s) || exit $?\n", jobCountCommand)
 	// 2. headers_install, then the check of where each installed header comes from.
 	w("\"$MAKE\" -j\"$J\" -C \"$K\" O=\"$MOD\"/staging ARCH=%s LLVM=1 LLVM_IAS=1 %s PAHOLE="+
-		" headers_install || exit $?\n", shq(info.KernelArch), hostMakeVars())
+		" headers_install || exit $?\n", shq(info.KernelArch), hostMakeVars(muslTriple(ctx)))
 	w("\"$KIC\" headers -make \"$MAKE\" -staging \"$MOD\"/staging -next-step %s %s || exit $?\n",
 		shq(info.AddSourceDirStep), strings.Join(allow, " "))
 	// 3. The cleaner, run from the tree top.
@@ -219,7 +219,7 @@ rsync -rc --delete "$MOD"/staging/usr/ "$MOD"/gen/usr/ || exit $?
 	// 6. The depfile, then the check for inputs changed during the run.
 	// clang-stable is an input because bionic's header cleaner loads libclang from it.
 	deps := append(quoteAll(entries), "bionic/libc/kernel/tools", clangBase+"/clang-stable", shq(info.ClangDir),
-		buildToolsBin, buildToolsPath, glibcSysroot)
+		buildToolsBin, buildToolsPath, muslSysroot)
 	w("set -- %s\n", words(deps...))
 	b.WriteString(`write_depfile "$MOD"/gen.d "$STAMP" "$@" || exit $?
 check_unchanged "$@" || exit 1

@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: The halogenOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# pkg-config of the kernel build, which knows no package: the host programs take every library
+# from kbuild_host_libraries and none from the build machine.
+exit 1

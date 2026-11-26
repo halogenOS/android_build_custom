@@ -38,16 +38,14 @@ func registerBuildComponents(ctx android.RegistrationContext) {
 // Paths of the tree that the kernel rules use. Every path below prebuilts/build-tools in the
 // package comes from these.
 const (
-	buildTools      = "prebuilts/build-tools"
-	buildToolsBin   = buildTools + "/linux-x86/bin"
-	buildToolsPath  = buildTools + "/path/linux-x86"
-	bisonData       = buildTools + "/common/bison"
-	perlPath        = "prebuilts/tools-lineage/linux-x86/bin/perl"
-	perlBase        = "prebuilts/tools-lineage/common/perl-base"
-	glibcSysroot    = "prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8/sysroot"
-	boringsslHeader = "external/boringssl/src/include"
-	clangRoot       = "prebuilts/clang"
-	clangBase       = clangRoot + "/host/linux-x86"
+	buildTools     = "prebuilts/build-tools"
+	buildToolsBin  = buildTools + "/linux-x86/bin"
+	buildToolsPath = buildTools + "/path/linux-x86"
+	bisonData      = buildTools + "/common/bison"
+	perlPath       = "prebuilts/tools-lineage/linux-x86/bin/perl"
+	perlBase       = "prebuilts/tools-lineage/common/perl-base"
+	clangRoot      = "prebuilts/clang"
+	clangBase      = clangRoot + "/host/linux-x86"
 )
 
 // The tags of the outputs of a kernel_build module, besides "" for the image.
@@ -237,15 +235,6 @@ type dependencyTag struct {
 	name string
 }
 
-var libcryptoTag = dependencyTag{name: "libcrypto"}
-
-// kbuildHostLibraries is the host static library of build/custom/kernel that links the libraries
-// of external/elfutils for the host programs of the kernel build. Every kernel_build module
-// depends on it, so that external/elfutils grants its visibility to that one package.
-const kbuildHostLibraries = "kbuild_host_libraries"
-
-var hostLibrariesTag = dependencyTag{name: kbuildHostLibraries}
-
 // root is the root of the tree, relative to the top of the source tree.
 func (t externalModuleTree) root() string { return proptools.String(t.Root) }
 
@@ -295,11 +284,7 @@ func (k *kernelBuild) DepsMutator(ctx android.BottomUpMutatorContext) {
 		}
 	}
 	ctx.AddHostToolDependencies(tools...)
-	hostVariations := ctx.Config().CompileTargets().BuildOSTarget.Variations()
-	ctx.AddFarVariationDependencies(append(hostVariations, blueprint.Variation{Mutator: "link", Variation: "shared"}),
-		libcryptoTag, "libcrypto")
-	ctx.AddFarVariationDependencies(append(hostVariations, blueprint.Variation{Mutator: "link", Variation: "static"}),
-		hostLibrariesTag, kbuildHostLibraries)
+	addHostLibrariesDep(ctx)
 }
 
 // isCleanRelative reports a non-empty relative path that equals its cleaned form, is not `.` and

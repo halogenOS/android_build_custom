@@ -72,8 +72,8 @@ func TestHeaderRule(t *testing.T) {
 	inOrder(t, "header rule", script, "NAME=headers", `LOCK="$MOD/$NAME.lock"`,
 		`PGIDF="$MOD/$NAME.pgid"`, `"$TOYBOX" flock -n 9`, `echo "$PGID" > "$PGIDF"`, "START=",
 		`rm -rf "$MOD"/staging && mkdir -p "$MOD"/staging`, "J=$(getconf _NPROCESSORS_ONLN)",
-		`"$MAKE" -j"$J" -C "$K" O="$MOD"/staging ARCH=arm64 LLVM=1 LLVM_IAS=1`, `"HOSTCFLAGS=--sysroot=$SYSROOT"`,
-		`"HOSTLDFLAGS=--sysroot=$SYSROOT -fuse-ld=lld --rtlib=compiler-rt" PAHOLE= headers_install`,
+		`"$MAKE" -j"$J" -C "$K" O="$MOD"/staging ARCH=arm64 LLVM=1 LLVM_IAS=1`, `"HOSTCFLAGS=--target=x86_64-linux-musl --sysroot=$SYSROOT"`,
+		`"HOSTLDFLAGS=--target=x86_64-linux-musl --sysroot=$SYSROOT -fuse-ld=lld --rtlib=compiler-rt -static" PAHOLE= headers_install`,
 		`"$KIC" headers -make "$MAKE" -staging "$MOD"/staging -next-step 'Add the directory that contains these files to extra_source_dirs.' `+
 			`-allow "$T"/kernel/k -allow "$T"/kernel/dts -allow "$T"/kernel/mods`,
 		`build/custom/kernel/tools/clean_headers.sh "$MOD"/staging`,
@@ -92,7 +92,7 @@ func TestHeaderRule(t *testing.T) {
 	for _, e := range []string{"kernel/k/.scmversion", "kernel/k/Makefile", "kernel/dts/qcom", "kernel/mods/a",
 		"bionic/libc/kernel/tools", "prebuilts/clang/host/linux-x86/clang-stable",
 		"prebuilts/clang/host/linux-x86/clang-r584948", "prebuilts/build-tools/linux-x86/bin",
-		"prebuilts/build-tools/path/linux-x86", "prebuilts/gcc/linux-x86/host/x86_64-linux-glibc2.17-4.8/sysroot"} {
+		"prebuilts/build-tools/path/linux-x86", "prebuilts/build-tools/sysroots/x86_64-unknown-linux-musl"} {
 		if !android.InList(e, entries) {
 			t.Errorf("the depfile entries lack %s: %v", e, entries)
 		}

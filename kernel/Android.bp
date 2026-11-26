@@ -76,6 +76,8 @@ bootstrap_go_package {
         "kernel_build.go",
         "setting_names.go",
         "kernel_build_rules.go",
+        "kbuild_host_toolchain.go",
+        "kernel_version.go",
         "rule_shell.go",
         "kernel_uapi_headers.go",
         "kernel_uapi_header_dirs.go",
@@ -126,17 +128,27 @@ blueprint_go_binary {
     testSrcs: ["kernel_partition_modules_builder/kernel_partition_modules_builder_test.go"],
 }
 
-// The host libraries that the host programs of kernel_build link: libelf for objtool, and libdw for
+// The host libraries that the host programs of kernel_build link statically, in their musl
+// variants: libcrypto for extract-cert and sign-file, libelf for objtool, and libdw for
 // gendwarfksyms. kernel_build reads their archives and include directories from this module, so
 // external/elfutils lists only this package in the visibility of its libraries. libdw is built
-// for 64-bit hosts only.
+// for 64-bit hosts only. The static libraries that libelf and libdw link come as static_libs, as
+// the archives of whole_static_libs do not carry them: zlib and zstd from
+// elfutils_transitive_defaults, and libfts, which libdw links on musl.
 cc_library_host_static {
     name: "kbuild_host_libraries",
+    defaults: ["elfutils_transitive_defaults"],
     compile_multilib: "64",
     whole_static_libs: [
+        "libcrypto",
         "libdw",
         "libelf",
     ],
+    target: {
+        musl: {
+            static_libs: ["libfts"],
+        },
+    },
 }
 
 kernel_uapi_headers {

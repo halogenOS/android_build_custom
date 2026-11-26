@@ -154,15 +154,19 @@ source reached by the links directly inside `arch/<arch>/boot/dts`. A variable w
 stops the build with the next step, and so does a board that sets `BOARD_KERNEL_BUILD_MODULE` together with
 `TARGET_KERNEL_SOURCE` or `TARGET_KERNEL_CONFIG`. A user build stops when a board uses a kernel not built from source.
 
-The module type builds kernels that build with clang and `LLVM=1` and whose host programs build against the glibc 2.17
-sysroot of the platform's prebuilts. The module type checks no kernel version, and it builds 6.12 kernels, such as the
-one of the goldfish emulator boards. The board kernel variables described above refuse kernels of version 6.11 and
-newer: a board with such a kernel writes a `kernel_build` module and sets `BOARD_KERNEL_BUILD_MODULE` to it. kbuild uses
-the host lz4 built from `external/lz4` as `LZ4` and gets no lz4c, lzma or lzop, so the module type does not build the
-image target `Image.lzma` or kernels that run lz4c. objtool links the host static libelf and gendwarfksyms the host
-static libdw, both built from `external/elfutils`, through the module `kbuild_host_libraries` of build/custom/kernel,
-the one package that the visibility of the two libraries lists for the kernel build. The include directories of both
-reach every host program through `HOSTCFLAGS`.
+The module type builds kernels that build with clang and `LLVM=1`. Their host programs compile and link statically
+against musl, on a glibc and on a musl build machine alike: against the musl sysroot of `prebuilts/build-tools`, the
+same musl version as `external/musl`, which the libraries below are compiled against. Neither the module type nor the
+board kernel variables check the kernel version, and the module type builds 6.12 kernels, such as the one of the
+goldfish emulator boards. kbuild uses the host lz4 built from `external/lz4` as `LZ4` and gets no lz4c, lzma or lzop, so
+the module type does not build the image target `Image.lzma` or kernels that run lz4c. extract-cert and sign-file link
+libcrypto from `external/boringssl`, objtool libelf and gendwarfksyms libdw from `external/elfutils`, all as musl static
+libraries with the zlib, zstd and fts libraries they link, through the module `kbuild_host_libraries` of
+build/custom/kernel, the one package that the visibility of the elfutils and zstd libraries lists for the kernel build.
+Soong creates the musl variants of these libraries on a glibc build machine only because the kernel modules request
+them. The include directories of the libraries reach every host program through `HOSTCFLAGS`, and the libraries reach
+kbuild through the variables that each kernel version reads. The `pkg-config` that kbuild finds first on its `PATH`
+knows no package, so no library comes from the build machine.
 
 `kernel_dir` has to be a `git checkout` with at least one commit: the kernel's reported build date is the date of its
 last commit, and the build falls back to no other date, so a kernel source copied without its git directory, or a
