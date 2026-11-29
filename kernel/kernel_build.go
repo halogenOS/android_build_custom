@@ -137,7 +137,7 @@ type kernelBuildProperties struct {
 	Clang_dir *string
 
 	// The external module trees, which the kernel build compiles in this order.
-	External_modules []externalModuleTree
+	External_modules []externalModuleTreeProperties
 
 	// Renames of kernel modules by exact base name, each `from.ko:to.ko`.
 	Module_renames []string
@@ -152,18 +152,32 @@ type kernelBuildProperties struct {
 	}
 }
 
-// externalModuleTree is an external module tree and the module directories built from it.
-type externalModuleTree struct {
+// externalModuleTreeProperties is an entry of external_modules: an external module tree and the
+// module directories built from it, which depend on the product's configuration.
+type externalModuleTreeProperties struct {
 	// The external module tree, relative to the top of the source tree.
 	Root *string
 
 	// Module directories below root that contain a Makefile that runs the kernel build. The kernel
 	// build compiles them in this order.
-	Dirs []string
+	Dirs proptools.Configurable[[]string]
 
 	// Module directories below root that contain Kbuild files and do not contain a Makefile that
 	// runs the kernel build. The kernel's Makefile builds them in this order, after dirs.
+	Kbuild_dirs proptools.Configurable[[]string]
+}
+
+// externalModuleTree is an entry of external_modules with the module directories of the product's
+// configuration.
+type externalModuleTree struct {
+	Root        *string
+	Dirs        []string
 	Kbuild_dirs []string
+}
+
+// configured gives the entry with the module directories of the configuration of evaluator.
+func (t externalModuleTreeProperties) configured(evaluator proptools.ConfigurableEvaluator) externalModuleTree {
+	return externalModuleTree{Root: t.Root, Dirs: t.Dirs.GetOrDefault(evaluator, nil), Kbuild_dirs: t.Kbuild_dirs.GetOrDefault(evaluator, nil)}
 }
 
 // moduleDir is a module directory of an external module tree.
@@ -242,9 +256,19 @@ func (t externalModuleTree) root() string { return proptools.String(t.Root) }
 func (k *kernelBuild) externalModulesRoots() []string {
 	var roots []string
 	for _, tree := range k.properties.External_modules {
-		roots = append(roots, tree.root())
+		roots = append(roots, proptools.String(tree.Root))
 	}
 	return roots
+}
+
+// externalModules are the entries of external_modules with the module directories of the
+// configuration of evaluator, in their order.
+func (k *kernelBuild) externalModules(evaluator proptools.ConfigurableEvaluator) []externalModuleTree {
+	var trees []externalModuleTree
+	for _, tree := range k.properties.External_modules {
+		trees = append(trees, tree.configured(evaluator))
+	}
+	return trees
 }
 
 // dtImagesSet reports whether dt_images is set, which is when it names merge or dtbo_page_size.
@@ -397,7 +421,7 @@ func (k *kernelBuild) checkProperties(ctx android.ModuleContext) {
 
 	roots := k.externalModulesRoots()
 	setRoot := fmt.Sprintf("Set %s to the external module tree, relative to the top of the source tree.", k.name(propExternalModulesRoot))
-	for i, tree := range p.External_modules {
+	for i, tree := range k.externalModules(ctx) {
 		root := roots[i]
 		switch {
 		case tree.Root == nil:
@@ -521,7 +545,7 @@ func (k *kernelBuild) missingPaths(ctx android.ModuleContext) []string {
 	for _, e := range p.Extra_source_dirs {
 		exists(propExtraSourceDirs, e, fmt.Sprintf("Sync the repository to that path, or correct %s.", k.name(propExtraSourceDirs)))
 	}
-	for _, tree := range p.External_modules {
+	for _, tree := range k.externalModules(ctx) {
 		root := tree.root()
 		if exists(propExternalModulesRoot, root,
 			fmt.Sprintf("Sync the module repository to that path, or correct %s.", k.name(propExternalModulesRoot))) {

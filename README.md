@@ -24,7 +24,8 @@ A kernel for a device is built from source by a `kernel_build` module in the dev
   Kbuild files and do not contain such a Makefile. The kernel's Makefile builds a directory of `kbuild_dirs`, with the
   `Module.symvers` of every directory built before it. The build runs the trees in list order, and in each tree the
   directories of `dirs` and then those of `kbuild_dirs`, each in list order. `TARGET_KERNEL_EXT_MODULES` marks a
-  directory of `kbuild_dirs` with the suffix `:kbuild`, such as `drivers:kbuild`
+  directory of `kbuild_dirs` with the suffix `:kbuild`, such as `drivers:kbuild`. `dirs` and `kbuild_dirs` take a
+  `select()`, so that the module directories depend on the product's configuration
 - `module_renames`: renames of kernel modules by exact base name, each `from.ko:to.ko`
 - `dt_images`: `merge`, `qcom` to merge the techpack overlays of a Qualcomm kernel or `none`, and `dtbo_page_size`, the
   page size of dtbo.img; with it the module also builds dtb.img and dtbo.img
@@ -40,12 +41,13 @@ modules. The build does not check this.
 The kernel modules reach their partitions through `kernel_partition_modules` modules, which take the place of AOSP's
 `prebuilt_kernel_modules` for a kernel built by `kernel_build`. Each takes the kernel's `.modules` zip as `zip.src` and
 its `.system_map` as `system_map`, installs every module of the zip with `zip.install_all` or the modules listed in its
-`load_list`, `recovery_load_list` and `install_list`, and checks them against the kernel's System.map. With
-`zip.install_all`, a zip without modules fails the build unless `zip.allow_empty` is set. A module with `ramdisk: true`
-installs into `lib/modules` of the boot ramdisk. `install_list` has the form of a load list, and its modules are not
-written to `modules.load`. A `kernel_partition_modules` module not listed by any product in `PRODUCT_PACKAGES` installs
-nothing into its partition, so the partition is built without those modules, and the kernel build adds no check that
-reports it. Each of these modules replaces its install directory as a whole, and Soong reports any of its own modules or
+`load_list`, `recovery_load_list` and `install_list`, and checks them against the kernel's System.map. `load_list` takes
+a `select()`, so that one module gives each product the load list of its configuration. With `zip.install_all`, a zip
+without modules fails the build unless `zip.allow_empty` is set. A module with `ramdisk: true` installs into
+`lib/modules` of the boot ramdisk. `install_list` has the form of a load list, and its modules are not written to
+`modules.load`. A `kernel_partition_modules` module not listed by any product in `PRODUCT_PACKAGES` installs nothing
+into its partition, so the partition is built without those modules, and the kernel build adds no check that reports it.
+Each of these modules replaces its install directory as a whole, and Soong reports any of its own modules or
 `PRODUCT_COPY_FILES` entry that installs into that directory; a Make module of an `Android.mk` that installs into it is
 not checked, since Soong does not see Make modules.
 

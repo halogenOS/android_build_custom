@@ -15,6 +15,7 @@ import (
 
 var partitionModulesFS = android.MockFS{
 	"mods/modules.load":             nil,
+	"mods/modules.load.small":       nil,
 	"mods/modules.load.vendor_boot": nil,
 	"mods/modules.load.recovery":    nil,
 	"mods/modules.blocklist":        nil,
@@ -97,6 +98,19 @@ func TestPartitionModulesRule(t *testing.T) {
 	if n := strings.Count(cmd, "-install-list "); n != 1 {
 		t.Errorf("the vendor_ramdisk rule passes the install list %d times, want once", n)
 	}
+
+	// load_list takes a select(), so one module gives each product the load list of its configuration.
+	selected := android.FixtureOverrideTextFile("mods/Android.bp", strings.Replace(partitionModules, `load_list: "modules.load",`,
+		`load_list: select(soong_config_variable("board", "variant"), { "small": "modules.load.small", default: "modules.load" }),`, 1))
+	small := android.FixtureModifyProductVariables(func(v android.FixtureProductVariables) {
+		v.VendorVars = map[string]map[string]string{"board": {"variant": "small"}}
+	})
+	result = android.GroupFixturePreparers(preparePartitionModules(), selected).RunTestWithBp(t, pongLike)
+	inOrder(t, "vendor_dlkm of the default configuration", sboxCommand(t, result, "k-vendor_dlkm"),
+		"select", "-load-list mods/modules.load ", "finish", "-load-list mods/modules.load")
+	result = android.GroupFixturePreparers(preparePartitionModules(small), selected).RunTestWithBp(t, pongLike)
+	inOrder(t, "vendor_dlkm of the small configuration", sboxCommand(t, result, "k-vendor_dlkm"),
+		"select", "-load-list mods/modules.load.small ", "finish", "-load-list mods/modules.load.small")
 }
 
 func primaryInstall(t *testing.T, result *android.TestResult, name string) string {
@@ -235,14 +249,18 @@ kernel_partition_modules {
 
 // TestPartitionModulesPathProperties checks that pathProperties gives the properties tagged
 // android:"path" by their names in a Blueprint file, a property of a nested struct after the
-// struct's name and a dot, each with its value.
+// struct's name and a dot, each with its value, a configurable one in the configuration of the
+// evaluator.
 func TestPartitionModulesPathProperties(t *testing.T) {
+	result := preparePartitionModules().RunTestWithBp(t, pongLike)
+	module := result.ModuleForTests(t, "k-vendor_dlkm", "android_arm64_armv8-a").Module()
+	evaluator := module.ConfigurableEvaluator(android.PanickingConfigAndErrorContext(result.TestContext))
 	var p kernelPartitionModulesProperties
 	p.Zip.Src = proptools.StringPtr("z")
-	p.Load_list = proptools.StringPtr("l")
+	p.Load_list = proptools.NewSimpleConfigurable("l")
 	p.Kernel_version = proptools.StringPtr("k")
 	got := make(map[string]*string)
-	for _, prop := range p.pathProperties() {
+	for _, prop := range p.pathProperties(evaluator) {
 		got[prop.name] = prop.value
 	}
 	if proptools.String(got["zip.src"]) != "z" || proptools.String(got["load_list"]) != "l" {

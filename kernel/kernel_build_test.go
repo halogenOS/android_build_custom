@@ -427,6 +427,18 @@ func TestExternalModuleTrees(t *testing.T) {
 		t.Errorf("the script for 6.13 sets VPATH")
 	}
 
+	// kbuild_dirs takes a select(), so the module directories depend on the product's configuration.
+	selected := strings.Replace(bp, `kbuild_dirs: ["x"],`,
+		`kbuild_dirs: ["x"] + select(soong_config_variable("board", "variant"), { "small": [], default: ["y"] }),`, 1)
+	withY := android.FixtureAddFile("kernel/more/y/Kbuild", nil)
+	small := android.FixtureModifyProductVariables(func(v android.FixtureProductVariables) {
+		v.VendorVars = map[string]map[string]string{"board": {"variant": "small"}}
+	})
+	containsAll(t, "script of the default configuration", kbuildScriptOf(t, prepareKernel(allHostTools, withY).RunTestWithBp(t, selected), "k"),
+		"CUR=(kernel/mods/a kernel/mods/b/c kernel/more/x kernel/more/y)")
+	containsAll(t, "script of the small configuration", kbuildScriptOf(t, prepareKernel(allHostTools, withY, small).RunTestWithBp(t, selected), "k"),
+		"CUR=(kernel/mods/a kernel/mods/b/c kernel/more/x)\n")
+
 	for _, root := range []string{"kernel/mods/a", "kernel/mods"} {
 		prepareKernel(allHostTools).
 			ExtendWithErrorHandler(android.FixtureExpectsAtLeastOneErrorMatchingPattern(regexp.QuoteMeta(

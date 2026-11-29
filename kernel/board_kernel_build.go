@@ -71,15 +71,19 @@ func boardKernelBuildProperties(ctx android.LoadHookContext, vars boardVars) boa
 		names[propClangDir] = targetKernelClangVersion.name
 	}
 	if vars.isSet(targetKernelExtModules) {
-		tree := externalModuleTree{Root: vars.optional(targetKernelExtModuleRoot)}
+		var dirs, kbuildDirs []string
 		for _, word := range vars.words(targetKernelExtModules) {
 			if dir, kbuildOnly := strings.CutSuffix(word, kbuildDirSuffix); kbuildOnly {
-				tree.Kbuild_dirs = append(tree.Kbuild_dirs, dir)
+				kbuildDirs = append(kbuildDirs, dir)
 			} else {
-				tree.Dirs = append(tree.Dirs, word)
+				dirs = append(dirs, word)
 			}
 		}
-		p.External_modules = []externalModuleTree{tree}
+		p.External_modules = []externalModuleTreeProperties{{
+			Root:        vars.optional(targetKernelExtModuleRoot),
+			Dirs:        proptools.NewSimpleConfigurable(dirs),
+			Kbuild_dirs: proptools.NewSimpleConfigurable(kbuildDirs),
+		}}
 	}
 
 	partitionVars := ctx.Config().PartitionVariables()

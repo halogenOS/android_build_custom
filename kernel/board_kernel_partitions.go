@@ -98,7 +98,7 @@ func (l partitionLists) partitionModuleProperties() *kernelPartitionModulesPrope
 		p.Zip.Allow_empty = proptools.BoolPtr(true)
 	}
 	if l.lists.Load != nil {
-		p.Load_list = outputRef(l.listsModule(), tagLoadList)
+		p.Load_list = proptools.NewSimpleConfigurable(*outputRef(l.listsModule(), tagLoadList))
 	}
 	if l.lists.Recovery_load != nil {
 		p.Recovery_load_list = outputRef(l.listsModule(), tagRecoveryLoadList)

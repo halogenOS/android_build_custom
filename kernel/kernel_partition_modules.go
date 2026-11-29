@@ -31,7 +31,7 @@ type kernelPartitionModulesProperties struct {
 	}
 
 	// The modules.load of the partition, in its order. Without it no modules.load is written.
-	Load_list *string `android:"path"`
+	Load_list proptools.Configurable[string] `android:"path"`
 
 	// The modules.load.recovery of the partition, only for vendor_ramdisk.
 	Recovery_load_list *string `android:"path"`
@@ -187,8 +187,18 @@ type pathProperty struct {
 	value *string
 }
 
-// pathProperties gives every property tagged android:"path", in the order of the struct.
-func (p *kernelPartitionModulesProperties) pathProperties() []pathProperty {
+// configuredString gives the value of a configurable string property in the configuration of
+// evaluator, nil when the property is not set.
+func configuredString(evaluator proptools.ConfigurableEvaluator, c proptools.Configurable[string]) *string {
+	if v := c.Get(evaluator); v.IsPresent() {
+		return proptools.StringPtr(v.Get())
+	}
+	return nil
+}
+
+// pathProperties gives every property tagged android:"path", in the order of the struct, with the
+// value of a configurable property in the configuration of evaluator.
+func (p *kernelPartitionModulesProperties) pathProperties(evaluator proptools.ConfigurableEvaluator) []pathProperty {
 	v := reflect.ValueOf(p).Elem()
 	var props []pathProperty
 	for _, index := range proptools.PropertyIndexesWithTag(p, "android", "path") {
@@ -196,7 +206,14 @@ func (p *kernelPartitionModulesProperties) pathProperties() []pathProperty {
 		for i := range index {
 			names = append(names, proptools.PropertyNameForField(v.Type().FieldByIndex(index[:i+1]).Name))
 		}
-		props = append(props, pathProperty{strings.Join(names, "."), v.FieldByIndex(index).Interface().(*string)})
+		var value *string
+		switch field := v.FieldByIndex(index).Interface().(type) {
+		case *string:
+			value = field
+		case proptools.Configurable[string]:
+			value = configuredString(evaluator, field)
+		}
+		props = append(props, pathProperty{strings.Join(names, "."), value})
 	}
 	return props
 }
@@ -228,12 +245,13 @@ func (m *kernelPartitionModules) GenerateAndroidBuildActions(ctx android.ModuleC
 		ctx.PropertyErrorf("recovery_load_list", "is only for a module with vendor_ramdisk: true. "+
 			"Remove recovery_load_list, or set vendor_ramdisk: true.")
 	}
+	loadListValue := configuredString(ctx, p.Load_list)
 	installAll := proptools.Bool(p.Zip.Install_all)
-	if !installAll && p.Load_list == nil && p.Recovery_load_list == nil && p.Install_list == nil {
+	if !installAll && loadListValue == nil && p.Recovery_load_list == nil && p.Install_list == nil {
 		ctx.PropertyErrorf("zip.install_all", "none of zip.install_all, load_list, recovery_load_list and install_list is set, so the module would install nothing. "+
 			"Set load_list, or set zip.install_all: true to install every module.")
 	}
-	for _, prop := range p.pathProperties() {
+	for _, prop := range p.pathProperties(ctx) {
 		if prop.value != nil && leavesModuleDir(*prop.value) {
 			ctx.PropertyErrorf(prop.name, "%q is outside the directory of this Android.bp. "+
 				"Move the file into the directory of this Android.bp, or refer to a module that outputs the file with \":<module>\".",
@@ -246,7 +264,7 @@ func (m *kernelPartitionModules) GenerateAndroidBuildActions(ctx android.ModuleC
 
 	zipSrc := android.PathForModuleSrc(ctx, *p.Zip.Src)
 	systemMap := android.PathForModuleSrc(ctx, *p.System_map)
-	loadList := android.OptionalPathForModuleSrc(ctx, p.Load_list)
+	loadList := android.OptionalPathForModuleSrc(ctx, loadListValue)
 	recoveryList := android.OptionalPathForModuleSrc(ctx, p.Recovery_load_list)
 	installList := android.OptionalPathForModuleSrc(ctx, p.Install_list)
 	blocklist := android.OptionalPathForModuleSrc(ctx, p.Blocklist_file)

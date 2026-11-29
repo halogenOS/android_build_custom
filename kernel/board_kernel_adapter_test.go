@@ -101,6 +101,14 @@ func createdKernel(t *testing.T, result *android.TestResult) *kernelBuild {
 	return result.ModuleForTests(t, boardKernelModule, "android_common").Module().(*kernelBuild)
 }
 
+// createdExternalModules gives the entries of external_modules of the created kernel_build module
+// in the configuration of the test.
+func createdExternalModules(t *testing.T, result *android.TestResult) []externalModuleTree {
+	t.Helper()
+	k := createdKernel(t, result)
+	return k.externalModules(k.ConfigurableEvaluator(android.PanickingConfigAndErrorContext(result.TestContext)))
+}
+
 // adapterMakeEntry gives the Make entry of the adapter.
 func adapterMakeEntry(t *testing.T, result *android.TestResult) string {
 	t.Helper()
@@ -118,7 +126,7 @@ func TestBoardKernelKbuildDirs(t *testing.T) {
 	vars["TARGET_KERNEL_EXT_MODULES"] = "b/c:kbuild a"
 	result := prepareBoard(vars, withVendorDlkm, dtboSize, withDtbFlag).RunTestWithBp(t, adapterBp+globalHeaderModules)
 	want := []externalModuleTree{{Root: proptools.StringPtr("kernel/mods"), Dirs: []string{"a"}, Kbuild_dirs: []string{"b/c"}}}
-	if got := createdKernel(t, result).properties.External_modules; !reflect.DeepEqual(got, want) {
+	if got := createdExternalModules(t, result); !reflect.DeepEqual(got, want) {
 		t.Errorf("external_modules:\n got %+v\nwant %+v", got, want)
 	}
 }
@@ -138,11 +146,16 @@ func TestBoardKernelModules(t *testing.T) {
 		Defconfig:        proptools.StringPtr("gki_defconfig"),
 		Config_fragments: []string{"one.config", "two.config"},
 	}
-	want.External_modules = []externalModuleTree{{Root: proptools.StringPtr("kernel/mods"), Dirs: []string{"a", "b/c"}}}
 	want.Dt_images.Merge = proptools.StringPtr("qcom")
 	want.Dt_images.Dtbo_page_size = proptools.Int64Ptr(4096)
-	if got := createdKernel(t, result).properties; !reflect.DeepEqual(got, want) {
+	got := createdKernel(t, result).properties
+	got.External_modules = nil
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("kernel_build properties:\n got %+v\nwant %+v", got, want)
+	}
+	wantTrees := []externalModuleTree{{Root: proptools.StringPtr("kernel/mods"), Dirs: []string{"a", "b/c"}, Kbuild_dirs: []string{}}}
+	if got := createdExternalModules(t, result); !reflect.DeepEqual(got, wantTrees) {
+		t.Errorf("external_modules:\n got %+v\nwant %+v", got, wantTrees)
 	}
 	// The next steps for a directory outside the source directories refer to the links of the dts
 	// directory, which the board sets in place of extra_source_dirs.

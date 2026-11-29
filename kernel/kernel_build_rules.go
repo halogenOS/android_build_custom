@@ -93,8 +93,9 @@ func (k *kernelBuild) buildRules(ctx android.ModuleContext, outs kernelOutputs) 
 	// below. So the rule uses from their packaging specs only the shared libraries they load.
 	specs, _ := hostToolDeps(ctx, []string{"dtc", "depmod", "lz4"})
 	libraries := toolLibraries(specs)
+	trees := k.externalModules(ctx)
 	var version kernelVersion
-	if slices.ContainsFunc(p.External_modules, func(t externalModuleTree) bool { return len(t.Kbuild_dirs) > 0 }) {
+	if slices.ContainsFunc(trees, func(t externalModuleTree) bool { return len(t.Kbuild_dirs) > 0 }) {
 		v, err := readSourceKernelVersion(ctx, path.Join(kernelDir, "Makefile"))
 		if err != nil {
 			k.errorf(ctx, propKernelDir, "%s: %s. Set %s to a Linux kernel source.", kernelDir, err, k.name(propKernelDir))
@@ -109,6 +110,7 @@ func (k *kernelBuild) buildRules(ctx android.ModuleContext, outs kernelOutputs) 
 
 	s := kbuildScript{
 		props:         p,
+		trees:         trees,
 		names:         k.names,
 		addSourceDir:  k.addSourceDirStep(),
 		sourceDirs:    sourceDirs,
@@ -281,6 +283,9 @@ const probeTries = 100
 // paths the module resolved for them, relative to the tree top or absolute.
 type kbuildScript struct {
 	props *kernelBuildProperties
+	// trees are the entries of external_modules with the module directories of the product's
+	// configuration.
+	trees []externalModuleTree
 	// names are the names that the module's messages use for its properties, and addSourceDir is
 	// the next step for reads outside the source directories.
 	names        settingNames
@@ -324,7 +329,7 @@ func (s *kbuildScript) configFragments() []string { return s.props.Config_fragme
 
 func (s *kbuildScript) extraConfigFragments() []string { return s.props.Extra_config_fragments }
 
-func (s *kbuildScript) externalModules() []externalModuleTree { return s.props.External_modules }
+func (s *kbuildScript) externalModules() []externalModuleTree { return s.trees }
 
 func (s *kbuildScript) moduleRenames() []string { return s.props.Module_renames }
 
