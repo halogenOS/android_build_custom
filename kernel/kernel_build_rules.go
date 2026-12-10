@@ -162,6 +162,7 @@ func (k *kernelBuild) buildRules(ctx android.ModuleContext, outs kernelOutputs) 
 	cmd.Implicit(gitState).
 		Implicit(outs.config).
 		Implicit(android.PathForSource(ctx, perlPath)).
+		Implicit(android.PathForSource(ctx, bindgenPath)).
 		Implicit(android.PathForSource(ctx, pkgConfigWithoutPackages)).
 		Implicit(android.PathForSource(ctx, clangDir, "bin", "clang")).
 		Implicit(android.PathForSource(ctx, buildToolsBin, "make"))
@@ -202,7 +203,8 @@ func (k *kernelBuild) buildConfigRule(ctx android.ModuleContext, s *kbuildScript
 		body:     s.kconfigBody(),
 	}.build(ctx, rule)
 	cmd.Implicit(android.PathForSource(ctx, s.clangDir, "bin", "clang")).
-		Implicit(android.PathForSource(ctx, buildToolsBin, "make"))
+		Implicit(android.PathForSource(ctx, buildToolsBin, "make")).
+		Implicit(android.PathForSource(ctx, bindgenPath))
 	configs := path.Join(s.kernelDir(), "arch", s.arch(), "configs")
 	cmd.Implicit(android.PathForSource(ctx, configs, s.defconfig()))
 	for _, f := range s.configFragments() {
@@ -447,8 +449,8 @@ export KBUILD_BUILD_TIMESTAMP="$timestamp"
 		b.WriteString(" && echo " + shq(tree.root()))
 	}
 	w(" && \"$KIC\" identity -cache \"$MOD\"/toolchain.hashes -link-targets \"$T\"/%s \"$CLANG\" \"$MAKE\" \"$LZ4\" \"${HOSTLIBS[@]}\""+
-		" \"$T\"/%s/flex \"$T\"/%s/bison \"$T\"/%s/m4 \"$T\"/%s \"$T\"/%s \"$T\"/%s \"$SYSROOT\"; } > \"$TMPDIR\"/toolchain.id || die $?\n",
-		buildToolsPath, buildToolsBin, buildToolsBin, buildToolsBin, perlPath, bisonData, perlBase)
+		" \"$T\"/%s/flex \"$T\"/%s/bison \"$T\"/%s/m4 \"$T\"/%s \"$T\"/%s \"$T\"/%s \"$T\"/%s \"$SYSROOT\"; } > \"$TMPDIR\"/toolchain.id || die $?\n",
+		buildToolsPath, buildToolsBin, buildToolsBin, buildToolsBin, perlPath, bindgenPath, bisonData, perlBase)
 	b.WriteString(`if ! cmp -s "$TMPDIR"/toolchain.id "$TID"; then
   rm -rf "$OBJ" "$STG" || die $?
   mkdir -p "${TID%/*}" || die $?
@@ -474,11 +476,12 @@ func (s *kbuildScript) makeSetup() string {
 	// tools/objtool/Makefile and scripts/gendwarfksyms/Makefile of 4.14, 5.4, 6.6 and 6.12, checked
 	// 2026-11-28): CRYPTO_* up to 6.6, HOSTLDLIBS_extract-cert and HOSTLDLIBS_sign-file from 6.12 on,
 	// LIBELF_* for objtool and HOSTLDLIBS_gendwarfksyms for gendwarfksyms.
-	w("MV=(ARCH=%s LLVM=1 LLVM_IAS=1 LEX=\"$T\"/%s/flex YACC=\"$T\"/%s/bison M4=\"$T\"/%s/m4 DTC_EXT=\"$DTC\" LZ4=\"$LZ4\" %s"+
+	w("MV=(ARCH=%s LLVM=1 LLVM_IAS=1 LEX=\"$T\"/%s/flex YACC=\"$T\"/%s/bison M4=\"$T\"/%s/m4"+
+		" BINDGEN=\"$T\"/%s LIBCLANG_PATH=\"$CLANG\"/lib CLANG_PATH=\"$CLANG\"/bin/clang DTC_EXT=\"$DTC\" LZ4=\"$LZ4\" %s"+
 		" \"CRYPTO_CFLAGS=${HOSTLIB_CFLAGS[*]}\" \"CRYPTO_LIBS=${HOSTLIBS[*]}\""+
 		" \"HOSTLDLIBS_extract-cert=${HOSTLIBS[*]}\" \"HOSTLDLIBS_sign-file=${HOSTLIBS[*]}\""+
 		" \"LIBELF_FLAGS=${HOSTLIB_CFLAGS[*]}\" \"LIBELF_LIBS=${HOSTLIBS[*]}\" \"HOSTLDLIBS_gendwarfksyms=${HOSTLIBS[*]}\" PAHOLE=)\n",
-		shq(s.arch()), buildToolsBin, buildToolsBin, buildToolsBin, hostMakeVars(s.muslTriple, "${HOSTLIB_CFLAGS[*]}"))
+		shq(s.arch()), buildToolsBin, buildToolsBin, buildToolsBin, bindgenPath, hostMakeVars(s.muslTriple, "${HOSTLIB_CFLAGS[*]}"))
 	b.WriteString("mk() { \"$MAKE\" -j\"$J\" \"$@\" \"${MV[@]}\"; }\n")
 	return b.String()
 }
@@ -658,7 +661,7 @@ check_unchanged "$@" "${reads[@]}" || die 1
 // depfileEntries are the entries of the depfiles of the kconfig and kbuild rules: the top-level
 // entries of the source directories and the toolchain.
 func (s *kbuildScript) depfileEntries() []string {
-	return append(quoteAll(s.sourceEntries), shq(s.clangDir), buildToolsBin, buildToolsPath, bisonData, perlBase, muslSysroot)
+	return append(quoteAll(s.sourceEntries), shq(s.clangDir), buildToolsBin, buildToolsPath, bisonData, perlBase, bindgenPath, muslSysroot)
 }
 
 // externalRemovalScript is the part of the kbuild rule's inner script that handles the list of

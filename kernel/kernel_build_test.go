@@ -218,7 +218,8 @@ func TestKbuildRule(t *testing.T) {
 	outputs := strings.Join(append(rule.ImplicitOutputs.Strings(), rule.Output.String()), " ")
 	containsAll(t, "outputs", outputs, "/Image", "/System.map", "/modules.zip", "/dtbs.zip")
 	containsAll(t, "inputs", strings.Join(rule.Implicits.Strings(), " "),
-		"git_state.txt", "/config", "prebuilts/tools-lineage/linux-x86/bin/perl", "/bin/clang",
+		"git_state.txt", "/config", "prebuilts/tools-lineage/linux-x86/bin/perl",
+		"prebuilts/clang-tools/linux-x86/bin/bindgen", "/bin/clang",
 		"prebuilts/build-tools/linux-x86/bin/make")
 	// The check covers the Go host tools that BuiltTool declares, the three tools that kbuild calls,
 	// the pkg-config without packages and the archive of the musl variant of kbuild_host_libraries.
@@ -270,14 +271,17 @@ func TestKbuildRule(t *testing.T) {
 		"KBUILD_BUILD_USER=build-user KBUILD_BUILD_HOST=build-host KBUILD_BUILD_VERSION=1", `KBUILD_BUILD_TIMESTAMP="$timestamp"`,
 		`"$CLANG"/bin/clang --version && echo arm64 && echo "$T" && echo kernel/k && echo kernel/dts && echo kernel/mods`,
 		`"$KIC" identity -cache "$MOD"/toolchain.hashes -link-targets "$T"/prebuilts/build-tools/path/linux-x86 "$CLANG" "$MAKE" "$LZ4" "${HOSTLIBS[@]}"`,
-		"bin/flex", "bin/bison", "bin/m4", "prebuilts/tools-lineage/linux-x86/bin/perl", "prebuilts/build-tools/common/bison",
+		"bin/flex", "bin/bison", "bin/m4", "prebuilts/tools-lineage/linux-x86/bin/perl",
+		"prebuilts/clang-tools/linux-x86/bin/bindgen", "prebuilts/build-tools/common/bison",
 		"prebuilts/tools-lineage/common/perl-base", `"$SYSROOT"; } > "$TMPDIR"/toolchain.id`,
 		`cmp -s "$TMPDIR"/toolchain.id "$TID"`, `rm -rf "$OBJ" "$STG"`,
 		`mkdir -p "${TID%/*}"`, `stage "$TMPDIR"/toolchain.id "$TID" || die $?`,
 		"J=$(getconf _NPROCESSORS_ONLN)",
 		`"$MOD"/tools/dtc`, `"$MOD"/tools/depmod`, `"$MOD"/tools/perl`,
 		`ln -sfn "$T"/build/custom/kernel/tools/pkg-config "$MOD"/tools/pkg-config`,
-		"MV=(ARCH=arm64 LLVM=1 LLVM_IAS=1 LEX=", "YACC=", "M4=", `DTC_EXT="$DTC" LZ4="$LZ4"`,
+		"MV=(ARCH=arm64 LLVM=1 LLVM_IAS=1 LEX=", "YACC=", "M4=",
+		`BINDGEN="$T"/prebuilts/clang-tools/linux-x86/bin/bindgen LIBCLANG_PATH="$CLANG"/lib CLANG_PATH="$CLANG"/bin/clang`,
+		`DTC_EXT="$DTC" LZ4="$LZ4"`,
 		`"HOSTCFLAGS=--target=x86_64-linux-musl --sysroot=$SYSROOT ${HOSTLIB_CFLAGS[*]}"`,
 		`"HOSTLDFLAGS=--target=x86_64-linux-musl --sysroot=$SYSROOT -fuse-ld=lld --rtlib=compiler-rt -static"`,
 		`"CRYPTO_CFLAGS=${HOSTLIB_CFLAGS[*]}" "CRYPTO_LIBS=${HOSTLIBS[*]}"`,
@@ -320,6 +324,7 @@ func TestKbuildRule(t *testing.T) {
 	for _, e := range []string{"kernel/k/.scmversion", "kernel/k/Makefile", "kernel/k/drivers", "kernel/k/arch", "kernel/dts/qcom",
 		"kernel/mods/a", "kernel/mods/b", "prebuilts/build-tools/linux-x86/bin", "prebuilts/build-tools/path/linux-x86",
 		"prebuilts/build-tools/common/bison", "prebuilts/tools-lineage/common/perl-base",
+		"prebuilts/clang-tools/linux-x86/bin/bindgen",
 		"prebuilts/build-tools/sysroots/x86_64-unknown-linux-musl"} {
 		if !android.InList(e, entries) {
 			t.Errorf("the depfile entries lack %s: %v", e, entries)
@@ -345,6 +350,7 @@ func TestKbuildRule(t *testing.T) {
 	kconfig := m.Rule("kconfig")
 	containsAll(t, "kconfig inputs", strings.Join(kconfig.Implicits.Strings(), " "),
 		"/kconfig.sh", "/bin/clang", "prebuilts/build-tools/linux-x86/bin/make",
+		"prebuilts/clang-tools/linux-x86/bin/bindgen",
 		"configs/gki_defconfig", "configs/one.config", "configs/two.config", "device/d/kernel.config")
 	if outputs := append(kconfig.ImplicitOutputs.Strings(), kconfig.Output.String()); !strings.HasSuffix(strings.Join(outputs, " "), "/config") {
 		t.Errorf("kconfig outputs: %v", outputs)
@@ -353,6 +359,7 @@ func TestKbuildRule(t *testing.T) {
 	checkShellSyntax(t, "kconfig", kconfig.RuleParams.Command, kconfigScript)
 	inOrder(t, "kconfig steps", kconfigScript,
 		"NAME=kconfig", `OBJ="$MOD"/kconfig`, "J=$(getconf _NPROCESSORS_ONLN)", `"$MOD"/tools/perl`, "MV=(ARCH=arm64",
+		`BINDGEN="$T"/prebuilts/clang-tools/linux-x86/bin/bindgen LIBCLANG_PATH="$CLANG"/lib CLANG_PATH="$CLANG"/bin/clang`,
 		`{ rm -rf "$OBJ" && mkdir -p "$OBJ"; }`, `configs/gki_defconfig "$OBJ"/.config`, "olddefconfig",
 		`( cd "$TMPDIR" && "$K"/scripts/kconfig/merge_config.sh -m -O "$OBJ" "$OBJ"/.config "$K"/arch/arm64/configs/one.config )`,
 		"olddefconfig", "configs/two.config", "olddefconfig",

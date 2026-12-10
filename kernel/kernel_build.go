@@ -44,6 +44,7 @@ const (
 	bisonData      = buildTools + "/common/bison"
 	perlPath       = "prebuilts/tools-lineage/linux-x86/bin/perl"
 	perlBase       = "prebuilts/tools-lineage/common/perl-base"
+	bindgenPath    = "prebuilts/clang-tools/linux-x86/bin/bindgen"
 	clangRoot      = "prebuilts/clang"
 	clangBase      = clangRoot + "/host/linux-x86"
 )
